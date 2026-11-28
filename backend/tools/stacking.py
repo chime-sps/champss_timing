@@ -308,9 +308,9 @@ class Stacking:
         # Initialize the stacked data array
         stacked_data = np.zeros((
             len(stacked_subint_epochs),
-            metadata[0]["shape"][1],
-            metadata[0]["shape"][2],
-            metadata[0]["shape"][3]
+            expected_shape[1],
+            expected_shape[2],
+            expected_shape[3]
         ))
 
         # Initialize the exposure array
@@ -399,7 +399,8 @@ class Stacking:
                     raise ValueError("Data were not folding at the same dm.")
 
             # Find the expected size of the data
-            expected_shape = self.__find_most_common([meta["shape"] for meta in sf_meta[mask]])
+            # (ignore the number of subints, which almost always differs between observations)
+            expected_shape = (None, *self.__find_most_common([meta["shape"][1:] for meta in sf_meta[mask]]))
 
             # Make sure all the data has the expected shape
             for i, meta in enumerate(sf_meta):

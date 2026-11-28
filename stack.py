@@ -121,11 +121,11 @@ stacked_data = Stacking(
 # Scrunch stacked data to the desired shape
 stacked_data.scrunch(axis=1)
 if args.nsubs is not None:
-    stacked_data.downsample_to_length(args.nsubs, axis=0)
+    stacked_data.downsample_to_length(args.nsubs, axis=0, skip_if_shorter=True)
 if args.nfreqs is not None:
-    stacked_data.downsample_to_length(args.nfreqs, axis=2)
+    stacked_data.downsample_to_length(args.nfreqs, axis=2, skip_if_shorter=True)
 if args.nbins is not None:
-    stacked_data.downsample_to_length(args.nbins, axis=3)
+    stacked_data.downsample_to_length(args.nbins, axis=3, skip_if_shorter=True)
 
 # Save output
 stacked_data.save(args.output, format=args.output_format)

@@ -453,7 +453,7 @@ class DMOptimizer:
 
         return step_size
 
-    def __take_step(self, ddm):
+    def _take_step(self, ddm):
         # Unpack payload
         ddm, bootstrap_idx = ddm
 
@@ -529,7 +529,7 @@ class DMOptimizer:
             steps = list(
                 tqdm.tqdm(
                     pool.imap(
-                        self.__take_step, 
+                        self._take_step, 
                         payload
                     ), 
                     total=len(ddm_values), 

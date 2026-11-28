@@ -847,7 +847,7 @@ class AliasingFinder():
         # Get sidereal day constant from astropy
         self.sidereal_day = (1 * u.sday).to(u.day).value
 
-    def __find_shift(self, payload):
+    def _find_shift(self, payload):
 
         # Unpack payload
         n_steps, template, subint, subint_idx = payload
@@ -924,7 +924,7 @@ class AliasingFinder():
             measured_shifts = AliasingFinderMeasuredShifts(
                 tqdm.tqdm(
                     pool.imap(
-                        self.__find_shift, 
+                        self._find_shift, 
                         [(n_steps, template, subint, i) for i, subint in enumerate(subint_powers)]
                     ),
                     total=n_subints,

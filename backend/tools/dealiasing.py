@@ -310,10 +310,14 @@ class Dealiasing:
         # Generate timfile
         self.timfile = os.path.join(self.workspace, "pulsar.tim")
         with database(f"{self.psrdir}/champss_timing.sqlite3.db", readonly=True) as db_hdl:
-            open(self.timfile, "w").write(
-                # create only mjds between the mjd range specified in the parfile
-                db_hdl.create_timfile(mjd_range=[mjd_start, mjd_end])
-            )
+            # create only mjds between the mjd range specified in the parfile
+            timfile = db_hdl.create_timfile(mjd_range=[mjd_start, mjd_end])
+            if timfile.strip() == "":
+                # fallback to using all available TOAs
+                self.logger.warning("No valid TOAs found within the MJD range of the parfile. Falling back to using all available TOAs.")
+                timfile = db_hdl.create_timfile()
+        with open(self.timfile, "w") as f:
+            f.write(timfile)
 
         # Create stacked data
         self.logger.debug("Creating stacked data")
