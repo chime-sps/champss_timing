@@ -427,7 +427,7 @@ class DMOptimizer:
         self.ncpus = ncpus
         self.stacked_data = stacked_data.copy()
 
-    def __calc_step_size(self, tol, max_steps=None):
+    def __calc_step_size(self, tol, max_steps=None, dm_range=(-1, 1)):
         """
         Calculate the DM step size based on the tolerance of error in phase across the entire band.
 
@@ -448,7 +448,7 @@ class DMOptimizer:
         ))
 
         if max_steps is not None:
-            min_step_size = (self.stacked_data.meta.freq_lo ** -2 - self.stacked_data.meta.freq_hi ** -2) / max_steps
+            min_step_size = (dm_range[1] - dm_range[0]) / max_steps
             step_size = max(step_size, min_step_size)
 
         return step_size
@@ -566,7 +566,7 @@ class DMOptimizer:
         """
 
         # Compute step size
-        step_size = self.__calc_step_size(tol, max_steps=max_steps)
+        step_size = self.__calc_step_size(tol, max_steps=max_steps, dm_range=dm_range)
         self.logger.debug(f"Step size: {step_size}")
 
         # Generate DM trial values on a grid anchored to absolute DM (multiples of step_size),

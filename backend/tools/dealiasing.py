@@ -35,6 +35,10 @@ def estimate_minimal_obs_for_subint_snr(obs_snrs, n_subints, subint_snr, min_n_o
     """
 
     # Get mean snr for each archive file
+    obs_snrs = np.asarray(obs_snrs, dtype=float)
+    obs_snrs = obs_snrs[np.isfinite(obs_snrs) & (obs_snrs > 0)]  # ignore missing values
+    if obs_snrs.size == 0:
+        return None
     mean_snr = np.mean(obs_snrs)
 
     # Calculate the required number of files to reach the required snr per subint
@@ -81,7 +85,9 @@ def estimate_minimal_obs_for_subint_snr_from_database(db, n_subints, subint_snr,
     # Estimate minimal number of observations for each receiver
     min_obs_by_rcvr = {}
     for rcvr, obs_snrs in obs_snrs_by_rcvr.items():
-        min_obs_by_rcvr[rcvr] = estimate_minimal_obs_for_subint_snr(obs_snrs, n_subints, subint_snr, min_n_obs=min_n_obs)
+        n_obs = estimate_minimal_obs_for_subint_snr(obs_snrs, n_subints, subint_snr, min_n_obs=min_n_obs)
+        if n_obs is not None:
+            min_obs_by_rcvr[rcvr] = n_obs
 
     # Close the database if it was initialized in this session
     if isinstance(db, str):
@@ -314,6 +320,7 @@ class Dealiasing:
         stacking = Stacking(
             files=self.ar_list, 
             parfile=self.parfile, 
+            jumps=self.jumps, 
             workspace=self.workspace,
             ncpus=self.ncpus, 
             logger=self.logger.copy()

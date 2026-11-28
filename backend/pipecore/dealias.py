@@ -102,7 +102,7 @@ class dealias:
             return False
 
         # Check if dealiasing directory exists
-        dealias_dir = f"{self.psr_dir}/dealias"
+        dealias_dir = f"{self.psr_dir}/dealiasing"
         if not os.path.exists(dealias_dir):
             return False
 

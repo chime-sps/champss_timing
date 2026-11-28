@@ -793,11 +793,13 @@ class AliasingFinderShiftTrials:
 
         # Get residuals for masked subints
         residuals = self.values[self.mask] - self.expected_shifts[self.mask]
+        residuals = (residuals + 0.5) % 1 - 0.5 # wrap residuals to [-0.5, 0.5]
 
         # Subtract residuals by mean
         # this_residuals -= np.mean(this_residuals)
         self.mean = np.sum(weight[self.mask] * residuals) / np.sum(weight[self.mask])
         residuals -= self.mean
+        residuals = (residuals + 0.5) % 1 - 0.5
 
         # Calculate rms
         self.rms = np.sqrt(np.sum(np.array(weight)[self.mask] * (residuals)**2) / np.sum(np.array(weight)[self.mask]))
