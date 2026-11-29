@@ -12,7 +12,26 @@ from ..tools.dealiasing import (
 )
 
 class dealias:
-    def __init__(self, psr_dir, db_hdl, archive_files, jumps, potential_fit_params, n_subints=8, min_snr_per_subint=5.0, max_n_files=120, n_bins=128, n_freqs=256, smooth=0, recent_threshold=90 * 24 * 3600, workspace="/tmp", cleanup=True, n_pools=1, logger=logger()):
+    def __init__(
+            self, 
+            psr_dir, 
+            db_hdl, 
+            archive_files, 
+            jumps, 
+            potential_fit_params, 
+            n_subints=8, 
+            min_snr_per_subint=15.0, 
+            max_n_files=120, 
+            n_bins=128, 
+            n_freqs=256, 
+            smooth=0, 
+            recent_threshold=90 * 24 * 3600, 
+            workspace="/tmp", 
+            cleanup=True, 
+            n_pools=1, 
+            logger=logger()
+        ):
+        
         self.psr_dir = psr_dir
         self.db_hdl = db_hdl
         self.jumps = jumps
@@ -55,8 +74,8 @@ class dealias:
             ar_list_by_backend
         )
 
-        # Sort files by MJD
-        self.archive_files.sort(key=lambda x: x["mjd"])
+        # Sort files by MJD, newest first so that the caps below keep the most recent files
+        self.archive_files.sort(key=lambda x: x["mjd"], reverse=True)
 
         self.logger.info(f"Selected receiver for generating dealias diagnostics: {self.rcvr}")
 

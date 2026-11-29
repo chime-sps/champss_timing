@@ -94,6 +94,11 @@ class StackedDataMetadata:
     remove_baseline: bool
     input_files: list
 
+    def __post_init__(self):
+        # Ensure subint_epochs are numpy arrays
+        for f in self.input_files:
+            f["subint_epochs"] = np.asarray(f["subint_epochs"])
+
     def to_dict(self):
         return copy.deepcopy(self.__dict__)
 

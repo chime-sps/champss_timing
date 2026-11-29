@@ -250,6 +250,7 @@ class Dealiasing:
             n_subints=8, 
             n_freqs=256, 
             n_bins=256, 
+            resample_phase_bins=False, 
             workspace="/tmp", 
             ncpus=1, 
             logger=logger(), 
@@ -270,6 +271,7 @@ class Dealiasing:
         self.ncpus = ncpus
         self.logger = logger
         self.verbose = verbose
+        self.resample_phase_bins = resample_phase_bins
         self.inj_ddm = inj_ddm
         self.inj_af = inj_af
 
@@ -327,6 +329,7 @@ class Dealiasing:
             jumps=self.jumps, 
             workspace=self.workspace,
             ncpus=self.ncpus, 
+            resample_phase_bins=self.resample_phase_bins,
             logger=self.logger.copy()
         )
 
@@ -334,6 +337,11 @@ class Dealiasing:
         self.payload.set_stacked_data(
             stacking.stack()
         )
+
+        # Warn if files were dropped during stacking
+        n_stacked = len(self.payload.stacked_data.meta.input_files)
+        if n_stacked < len(self.ar_list):
+            self.logger.warning(f"Only {n_stacked} of {len(self.ar_list)} files were stacked; the rest were rejected (inconsistent shape, frequency range or failed processing).")
 
         # Inject DM or aliasing if specified
         if self.inj_ddm is not None:

@@ -283,7 +283,7 @@ def dealiased_parfile(source_id, kind):
         abort(404)
 
     if parfile is None:
-        return '{"not_available": "No parfile from the de-aliasing pipeline, or the parfile may have been generated from an older version of the pipeline."}'
+        abort(404)
 
     res = Response(parfile)
     res.headers['Content-Type'] = 'text/plain'

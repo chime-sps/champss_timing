@@ -914,7 +914,7 @@ class AliasingFinder():
         n_subints = len(subint_powers)
 
         # Generate aliasing factor trials
-        af_trials = np.arange(af_min, af_max)
+        af_trials = np.arange(af_min, af_max + 1)
 
         # Find shifts for each subintegration
         with Pool(self.ncpus) as pool:
@@ -1003,12 +1003,14 @@ class AliasingFinder():
         from ..utils.correlation import fourier_shifts
         from ..utils.data_quality import MatchedFilterSNR, data_quality_utils
 
-        # Generate template
-        template = generate_template_from_stacked_data(
-            stacked_data=self.stacked_data,
-            smooth_sigma=smooth_sigma, 
-            logger=self.logger
-        )
+        # Generate template (only needed for the snr metric)
+        template = None
+        if metric == "snr":
+            template = generate_template_from_stacked_data(
+                stacked_data=self.stacked_data,
+                smooth_sigma=smooth_sigma, 
+                logger=self.logger
+            )
 
         # Make a copy of the stacked data
         stacked_data = self.stacked_data.copy()
@@ -1023,7 +1025,7 @@ class AliasingFinder():
 
         # Loop over trials and measure SNR for each
         metric_vals = []
-        af_vals = np.arange(af_min, af_max)
+        af_vals = np.arange(af_min, af_max + 1)
         for this_af in af_vals:
             # Make a copy of the reduced stacked data
             this_data = copy.deepcopy(stacked_data)
