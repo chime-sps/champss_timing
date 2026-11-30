@@ -540,7 +540,7 @@ class DMOptimizer:
 
         return steps
 
-    def optimize(self, dm_range=[-2, 2], tol=1e-3, max_steps=512, n_bootstrap=64, seed=0):
+    def optimize(self, dm_range=[-3, 3], tol=1e-3, max_steps=512, n_bootstrap=64, seed=0):
         """
         Optimize the DM by trying multiple DM steps within the specified range.
 
