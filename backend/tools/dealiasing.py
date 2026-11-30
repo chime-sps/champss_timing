@@ -371,7 +371,7 @@ class Dealiasing:
             shutil.rmtree(self.workspace)
             self.logger.debug(f"Workspace removed at {self.workspace}")
 
-    def optimize_dm(self):
+    def optimize_dm(self, **kwargs):
         self.logger.debug("Optimizing DM")
 
         # Run DM optimization
@@ -379,7 +379,9 @@ class Dealiasing:
             stacked_data=self.payload.stacked_data, 
             ncpus=self.ncpus,
             logger=self.logger.copy()
-        ).optimize()
+        ).optimize(
+            **kwargs
+        )
 
         # Unpack best DM measurement to payload
         self.payload.set_optimized_dm(results)
