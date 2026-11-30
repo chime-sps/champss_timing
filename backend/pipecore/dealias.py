@@ -3,12 +3,35 @@ import time
 import random
 import numpy as np
 
-from ..tools.alias_utils import alias_utils
 from ..utils.logger import logger
 from ..utils.utils import utils
+from ..tools.dealiasing import (
+    Dealiasing, 
+    estimate_minimal_obs_for_subint_snr_from_database, 
+    get_files_for_dealiasing_pipeline
+)
 
 class dealias:
-    def __init__(self, psr_dir, db_hdl, archive_files, jumps, potential_fit_params, n_subints=8, min_snr_per_subint=5.0, max_n_files=120, n_bins=128, n_freqs=256, smooth=0, recent_threshold=90 * 24 * 3600, workspace="/tmp", cleanup=True, n_pools=1, logger=logger()):
+    def __init__(
+            self, 
+            psr_dir, 
+            db_hdl, 
+            archive_files, 
+            jumps, 
+            potential_fit_params, 
+            n_subints=8, 
+            min_snr_per_subint=15.0, 
+            max_n_files=120, 
+            n_bins=128, 
+            n_freqs=256, 
+            smooth=0, 
+            recent_threshold=90 * 24 * 3600, 
+            workspace="/tmp", 
+            cleanup=True, 
+            n_pools=1, 
+            logger=logger()
+        ):
+        
         self.psr_dir = psr_dir
         self.db_hdl = db_hdl
         self.jumps = jumps
@@ -25,41 +48,36 @@ class dealias:
         self.logger = logger
         self.n_pools = n_pools
 
-        # Determine the rcvr to use
-        rcvr_counts = {}
-        self.rcvr = None
+        # Organize archive files by backend
+        ar_list_by_backend = {}
         for mjd in archive_files:
-            rcvr = archive_files[mjd][0]["rcvr"]
-            if rcvr not in rcvr_counts:
-                rcvr_counts[rcvr] = 0
-            rcvr_counts[rcvr] += 1
+            for f in archive_files[mjd]:
+                if f["rcvr"] not in ar_list_by_backend:
+                    ar_list_by_backend[f["rcvr"]] = []
 
-        if rcvr_counts:
-            self.rcvr = max(rcvr_counts, key=rcvr_counts.get)
-            self.logger.info(f"Selected receiver for generating dealias diagnostics: {self.rcvr}")
-            
-        # Get snr and filter each archive file
-        self.archive_files = []
-        for mjd in archive_files:
-            if archive_files[mjd][0]["rcvr"] != self.rcvr:
-                continue
+                ar_list_by_backend[f["rcvr"]].append({
+                    "location": f["path"],
+                    "backend": f["rcvr"], # sorry but "rcvr" and "backend" are referring to the same thing in the pipeline... 
+                    "mjd": f["mjd"]
+                })
 
-            this_arid = utils.get_archive_id(archive_files[mjd][0]["path"])
-            this_info = self.db_hdl.get_archive_info_by_filename(this_arid)
-            
-            if len(this_info) == 0:
-                self.logger.warning(f"No archive info found for {this_arid}. Ignoring. ")
-                continue
-            self.archive_files.append({
-                "mjd": mjd,
-                "arid": this_arid,
-                "path": archive_files[mjd][0]["path"],
-                "rcvr": archive_files[mjd][0]["rcvr"],
-                "snr": this_info["psr_snr"]
-            })
+        # Get the minimal number of observation required to achieve the desired SNR per subint
+        min_n_obs = estimate_minimal_obs_for_subint_snr_from_database(
+            self.db_hdl, 
+            self.n_subints, 
+            self.min_snr_per_subint
+        )
 
-        # Sort files by MJD
-        self.archive_files.sort(key=lambda x: x["mjd"])
+        # Get the best list of archive files to use
+        self.rcvr, self.archive_files, self.n_files_required = get_files_for_dealiasing_pipeline(
+            min_n_obs, 
+            ar_list_by_backend
+        )
+
+        # Sort files by MJD, newest first so that the caps below keep the most recent files
+        self.archive_files.sort(key=lambda x: x["mjd"], reverse=True)
+
+        self.logger.info(f"Selected receiver for generating dealias diagnostics: {self.rcvr}")
 
     def get_minimal_required_file(self):
         # Get mean snr for each archive file
@@ -103,7 +121,7 @@ class dealias:
             return False
 
         # Check if dealiasing directory exists
-        dealias_dir = f"{self.psr_dir}/dealias"
+        dealias_dir = f"{self.psr_dir}/dealiasing"
         if not os.path.exists(dealias_dir):
             return False
 
@@ -125,55 +143,57 @@ class dealias:
         if self.is_dealiased_recently():
             self.logger.info("Data has been dealias recently. Skipping dealias step.")
             return
+        
+        # Check if there's a rcvr ready to use
+        # (get_files_for_dealiasing_pipeline returns rcvr=None when there's no enough file to use)
+        if self.rcvr is None:
+            self.logger.debug("No receiver is ready to use.")
+            return
 
         # Check whether enough files
-        n_files_required = self.get_minimal_required_file()
-        if len(self.archive_files) < n_files_required:
-            self.logger.debug(f"Not enough archive files. Required: {n_files_required}, available: {len(self.archive_files)}")
+        if len(self.archive_files) < self.n_files_required:
+            self.logger.debug(f"Not enough archive files. Required: {self.n_files_required}, available: {len(self.archive_files)}")
             return
         
         # Cap at twice as much of the required number of files
-        if len(self.archive_files) > 2 * n_files_required:
-            self.archive_files = self.archive_files[:2 * n_files_required]
-            self.logger.info(f"Capped archive files to twice the required number: 2 x {n_files_required} = {2 * n_files_required}")
+        if len(self.archive_files) > 2 * self.n_files_required:
+            self.archive_files = self.archive_files[:2 * self.n_files_required]
+            self.logger.info(f"Capped archive files to twice the required number: 2 x {self.n_files_required} = {2 * self.n_files_required}")
 
-        # Cap at 120 files to avoid excessive processing
+        # Cap at max_n_files to avoid excessive processing
         if len(self.archive_files) > self.max_n_files:
             self.archive_files = self.archive_files[:self.max_n_files]
             self.logger.info(f"Capped archive files to {self.max_n_files} since there are still too many files to be processed.")
 
         # Run dealiasing pipeline
         self.logger.debug(f"Starting dealiasing with {len(self.archive_files)} archive files.")
-        with alias_utils(
-            psrdir = self.psr_dir, 
-            ar_list = [{"location": f_info["path"], "backend": f_info["rcvr"]} for f_info in self.archive_files],
-            parfile = os.path.join(self.psr_dir, "pulsar.par"),
+        with Dealiasing(
+            psrdir=self.psr_dir, 
+            ar_list=self.archive_files,
+            parfile=os.path.join(self.psr_dir, "pulsar.par"),
             jumps=self.jumps, 
             n_subints=self.n_subints, 
             n_bins=self.n_bins, 
             n_freqs=self.n_freqs, 
-            workspace=self.workspace, 
-            cleanup=self.cleanup, 
-            mode="auto", 
-            n_pools=self.n_pools, 
+            workspace=self.workspace,
+            ncpus=self.n_pools, 
             logger=self.logger
-        ) as au:
-            # Get alias factor
-            au.cf_get_alias_factor(smooth_sigma=self.smooth)
+        ) as adg:
+            # Optimize DM
+            adg.optimize_dm()
 
-            # Dealias
-            au_summary = au.dealias()
+            # Resolve aliasing
+            adg.resolve_aliasing()
 
             # Get dealias results
             dealias_results = {
-                "psr_id": au_summary["psr_id"],
-                "n_stacked": au_summary["n_stacked"],
-                "alias_factor": au_summary["alias_factor"],
-                "snr_stacked": au_summary["snr_stacked"],
-                "remark": au_summary["notes"]["remark"],
+                "n_stacked": adg.payload.af_res_summary["n_stacked"],
+                "alias_factor": adg.payload.af_res_summary["alias_factor"],
+                "snr_stacked": adg.payload.af_res_summary["snr_stacked"],
+                "remark": adg.payload.get_remark()
             }
 
-            # Commit changes to database
-            au.commit(db_hdl=self.db_hdl)
+            # Commit changes
+            adg.commit(db=self.db_hdl)
             
         return dealias_results
