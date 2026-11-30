@@ -384,6 +384,7 @@ class Dealiasing:
         )
 
         # Unpack best DM measurement to payload
+        self.logger.debug(f"Best DM found: {results.value} ± {results.uncertainty}")
         self.payload.set_optimized_dm(results)
 
         # Verbose plot
@@ -400,7 +401,7 @@ class Dealiasing:
         # Refine stacked data at the best DM found
         if self.payload.dmo is not None:
             self.logger.debug(f"Refining stacked data at the best DM = {self.payload.best_dm_val} ± {self.payload.best_dm_err}")
-            self.payload.stacked_data.dedisperse(dm=self.payload.best_dm_val)
+            stacked_data.dedisperse(dm=self.payload.best_dm_val)
         else:
             self.logger.debug("optimize_dm was not run or did not find a best DM. Skipping DM refinement")
 
