@@ -34,6 +34,9 @@ class CLIInitialTimingSolutionSearch:
         self.search_max_f1 = 2e-12
         self.search_reset_f1 = True
 
+        if search_mode not in ["default", "coarse", "fine"]:
+            raise ValueError(f"Invalid search mode: {search_mode}. Must be 'default', 'coarse', or 'fine'.")
+
         if search_mode == "fine":
             self.search_tol = 0.01
             self.search_max_f1 = 1e-12

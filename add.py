@@ -128,10 +128,29 @@ def run_phase_coherent_search(new_pulsar):
             print("No archive files found. Please try again.")
             continue
 
+        # Ask user for search mode
+        mode = input("Enter the search mode (coarse, fine, or leave blank for default): ") or "default"
+
+        # Ask user for maximum number of observations
+        max_n_obs = int(input("Enter the maximum number of observations to use (or leave blank for 60): ") or 60)
+
+        # Ask user for maximum duty cycle
+        max_duty_cycle = input("Enter the maximum duty cycle (as a fraction, e.g., 0.1, or leave blank for default): ") or None
+        if max_duty_cycle is not None:
+            max_duty_cycle = float(max_duty_cycle)
+
+        # Ask user for number of cpus to use
+        ncpus = int(input("Enter the number of CPUs to use (or leave blank for 1): ") or 1)
+
         # Run the phase coherent search
         print("Running phase coherent search...")
-        cli_pcs = CLIInitialTimingSolutionSearch(archive_files=archive_files)
-        cli_pcs.optimize(
+        CLIInitialTimingSolutionSearch(
+            archive_files=archive_files, 
+            search_mode=mode, 
+            max_duty_cycle=max_duty_cycle,
+            max_n_obs=max_n_obs,
+            ncpus=ncpus
+        ).optimize(
             output_dir=psrdir,
             make_directory=False,
             preview=True,
