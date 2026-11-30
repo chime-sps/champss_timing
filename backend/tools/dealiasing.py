@@ -391,15 +391,18 @@ class Dealiasing:
             self.logger.debug("Generating DM optimization plot")
             results.plot(savefig=f"{self.workspace}/dm_optimization.png")
 
-        # Refine stacked data at the best DM found
-        self.logger.debug(f"Refining stacked data at the best DM = {self.payload.best_dm_val} ± {self.payload.best_dm_err}")
-        self.payload.stacked_data.dedisperse(dm=self.payload.best_dm_val)
-
     def resolve_aliasing(self, ignore_subints=[], smooth_sigma=None):
         self.logger.debug("Finding aliasing")
 
         # Make a copy of the stacked data
         stacked_data = self.payload.stacked_data.copy()
+
+        # Refine stacked data at the best DM found
+        if self.payload.dmo is not None:
+            self.logger.debug(f"Refining stacked data at the best DM = {self.payload.best_dm_val} ± {self.payload.best_dm_err}")
+            self.payload.stacked_data.dedisperse(dm=self.payload.best_dm_val)
+        else:
+            self.logger.debug("optimize_dm was not run or did not find a best DM. Skipping DM refinement")
 
         # Drop partial subints
         self.logger.debug("Dropping partial subints")
