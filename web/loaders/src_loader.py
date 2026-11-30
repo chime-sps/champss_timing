@@ -11,10 +11,17 @@ from backend.pipecore.checker import checker, checker_pickle
 from backend.datastores.database import database
 from backend.utils.stacked_data import StackedData
 from backend.utils.utils import utils
+from backend.utils.data_quality import data_quality_utils
 
 # Prevent matplotlib fail on a server thread by using a non-interactive backend
 import matplotlib
 matplotlib.use('agg')
+
+def normalize_profile(profile):
+    profile = np.asarray(profile)
+    profile = data_quality_utils.remove_baseline(profile)
+    profile = profile / np.max(profile)
+    return profile.tolist()
 
 class src_loader():
     def __init__(self, source_dir, query_simbad=True):
@@ -437,7 +444,7 @@ class src_loader():
     def get_profile_data(self, filename):
         return self.db.get_archive_info_by_filename(filename)
     
-    def get_latest_profile(self, xy=False, rotate=0):
+    def get_latest_profile(self, xy=False, rotate=0, normalize=True):
         # Last archive info
         last_archive_info = self.last_archive_info
 
@@ -449,8 +456,12 @@ class src_loader():
 
         # Center profile if needed
         amp = last_archive_info["psr_amps"]
-        if rotate != 0 and len(last_archive_info["psr_amps"]) > 0:
-            amp = np.roll(last_archive_info["psr_amps"], int(len(last_archive_info["psr_amps"])*rotate)).tolist()
+        
+        if normalize and len(amp) > 0:
+            amp = normalize_profile(amp)
+
+        if rotate != 0 and len(amp) > 0:
+            amp = np.roll(amp, int(len(amp)*rotate)).tolist()
 
         if xy:
             x = np.linspace(0, 1, len(amp)) - rotate
@@ -458,7 +469,7 @@ class src_loader():
         
         return amp
     
-    def get_profile_template(self, xy=False, rotate=0):
+    def get_profile_template(self, xy=False, rotate=0, normalize=True):
         # Get template from config
         template = self.db.get_config("__template:amps")
 
@@ -468,10 +479,14 @@ class src_loader():
         else:
             template = json.loads(template)
 
+        # Normalize template if needed
+        if normalize and len(template) > 0:
+            template = normalize_profile(template)
+
         # Center template if needed
         if rotate != 0 and len(template) > 0:
             template = np.roll(template, int(len(template)*rotate)).tolist()
-        
+
         if xy:
             x = np.linspace(0, 1, len(template)) - rotate
             return {"x": x.tolist(), "y": template}
@@ -552,15 +567,18 @@ class src_loader():
 
         return stacked_profile, pointing_positions
     
-    def get_stacked_profile(self, xy=False, rotate=0):
+    def get_stacked_profile(self, xy=False, rotate=0, normalize=True):
         # Get stacked profile if not already loaded
         if self.stacked_profile == [] or self.stacked_profile is None:
             self.cache_stacked_profile_and_pointing_positions()
 
-        # Center stacked profile if needed
+        # Rotate stacked profile if needed
         profile = self.stacked_profile
         if rotate != 0 and len(self.stacked_profile) > 0:
             profile = np.roll(profile, int(len(profile)*rotate)).tolist()
+
+        if normalize and len(profile) > 0:
+            profile = normalize_profile(np.array(profile))
 
         if xy:
             x = np.linspace(0, 1, len(profile)) - rotate
