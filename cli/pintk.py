@@ -6,9 +6,9 @@ class PintkUtils:
         self.psrdir = psrdir
         self.sourcedb = sourcedb
 
-    def create_parfile(self, path, initial=False, dealiased=False):
-        if initial and dealiased:
-            raise ValueError("Cannot use both initial and dealiased parfiles at the same time.")
+    def create_parfile(self, initial=False, dealiased=False, par_mjd=None):
+        if (initial and dealiased) or (par_mjd is not None and (initial or dealiased)):
+            raise ValueError("Cannot use both initial and dealiased parfiles at the same time or with par_mjd specified.")
 
         if initial:
             with open(f"{self.psrdir}/parfile_bak/initial_parfile.bak", 'r') as f:
@@ -18,9 +18,21 @@ class PintkUtils:
             with open(f"{self.psrdir}/dealiasing/dealiased.par", 'r') as f:
                 return f.read()
 
+        if par_mjd is not None:
+            # Get all the parfiles indexed by their latest observation MJD
+            parfile_idx_by_mjd = {}
+            for this_info in self.sourcedb.get_all_timing_info():
+                parfile_idx_by_mjd[max(this_info["obs_mjds"])] = this_info["notes"]["fitted_parfile"]
+
+            # Find the parfile with the closest MJD to the specified par_mjd
+            closest_mjd = min(parfile_idx_by_mjd.keys(), key=lambda x: abs(x - par_mjd))
+            print(f"Using parfile closest to MJD {par_mjd}: {parfile_idx_by_mjd[closest_mjd]}")
+
+            return parfile_idx_by_mjd[closest_mjd]
+
         return self.sourcedb.get_all_timing_info()[-1]["notes"]["fitted_parfile"]
 
-    def create_timfile(self, path, mjd_range=[0, 1e32], add_rcvr_flag=True):
+    def create_timfile(self, mjd_range=[0, 1e32], add_rcvr_flag=True):
         timfiles = ""
 
         if not isinstance(mjd_range, list) or len(mjd_range) != 2:
@@ -49,14 +61,14 @@ class PintkUtils:
 
         return timfiles.strip()
 
-    def write_parfile(self, path, use_initial=False, use_dealiased=False):
+    def write_parfile(self, path, use_initial=False, use_dealiased=False, par_mjd=None):
 
-        parfile_content = self.create_parfile(path, initial=use_initial, dealiased=use_dealiased)
+        parfile_content = self.create_parfile(initial=use_initial, dealiased=use_dealiased, par_mjd=par_mjd)
         with open(path, 'w') as parfile:
             parfile.write(parfile_content)
 
     def write_timfile(self, path, mjd_range=[0, 1e32], add_rcvr_flag=True):
-        timfile_content = self.create_timfile(path, mjd_range, add_rcvr_flag)
+        timfile_content = self.create_timfile(mjd_range, add_rcvr_flag)
         with open(path, 'w') as timfile:
             timfile.write(timfile_content)
 
