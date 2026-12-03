@@ -1,6 +1,5 @@
 import argparse
 import json
-from backend import champss_timing
 from backend.datastores import database, tmg_master
 from cli.config import CLIConfig
 from cli.pintk import PintkUtils

@@ -12,6 +12,7 @@ from backend.pipeline import TimingPipeline
 from backend.utils import logger, utils
 from backend.datastores import database, tmg_master
 from cli.config import CLIConfig
+from cli.source import load_timing_source
 
 import ssl
 ssl._create_default_https_context = ssl._create_unverified_context  # To avoid SSL error on Narval
@@ -60,13 +61,6 @@ TEMPLATE_FILENAME = "paas.std"
 BACKENDS = cli_config.config["backends"]
 N_POOL = args.ncpus
 
-# Format jumps and labels
-JUMPS = {}
-LABELS = {}
-for bknd in BACKENDS:
-    JUMPS[bknd] = BACKENDS[bknd]["jump"]
-    LABELS[bknd] = BACKENDS[bknd]["label"]
-
 # Fetch master db
 with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tm_hdl:
     # Load pulsars
@@ -95,7 +89,7 @@ with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tm_hdl:
             continue
 
         # Query master db
-        filenames, counts = tm_hdl.get_timing_data_config(pulsar, backends=list(BACKENDS.keys()), labels=LABELS)
+        source, counts = load_timing_source(tm_hdl, TIMING_SOURCES_PATH, pulsar, BACKENDS, logger=logger.copy())
 
         # Create pulsar data
         this_pulsar_data = {
@@ -105,7 +99,7 @@ with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tm_hdl:
             "config": f"{TIMING_SOURCES_PATH}/{pulsar}/{CONFIG_FILENAME}",
             "model": f"{TIMING_SOURCES_PATH}/{pulsar}/{MODEL_FILENAME}",
             "template": f"{TIMING_SOURCES_PATH}/{pulsar}/{TEMPLATE_FILENAME}",
-            "data": filenames, 
+            "source": source, 
             "counts": counts
         }
 
@@ -132,9 +126,7 @@ for d in pulsar_data:
         # Start timing
         logger.debug(f"Starting pipeline for {d['id']}")
         with TimingPipeline(
-                psr_dir=d["dir"],
-                data_archives=d["data"],
-                toa_jumps=JUMPS, 
+                source=d["source"],
                 run_checkers=run_checkers,
                 run_dealiasing=run_dealiasing,
                 logger=logger.copy(),

@@ -6,12 +6,12 @@ import traceback
 import astropy.units as u
 import numpy as np
 
-from .pipecore import timing
-from .pipecore import preprocessing
-from .pipecore import plot
-from .pipecore import config
-from .pipecore import checker
-from .pipecore import dealias
+from .pipecore.timing import timing
+from .pipecore.preprocessing import preprocessing
+from .pipecore.plot import plot
+from .pipecore.config import config
+from .pipecore.checker import checker
+from .pipecore.dealias import dealias
 from .io.archive import ArchiveReader
 from .datastores.database import database
 from .datastores.archive_cache import archive_cache
@@ -19,16 +19,14 @@ from .utils.logger import logger
 from .utils.utils import utils
 
 class TimingPipeline:
-    def __init__(self, psr_dir, data_archives, toa_jumps={}, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, logger=logger()):
+    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, logger=logger()):
         """
         CHAMPSS timing pipeline
 
         Parameters
         ----------
-        psr_dir : str
-            Path to the directory containing the pulsar data
-        data_archives : dict
-            List of data archives to be processed
+        source : TimingSource
+            Timing source (pulsar directory, paths, data archives and jumps, see backend/source.py)
         timing_mode : str
             Timing mode to be used (opd, mpd)
             opd: One TOA a day
@@ -49,17 +47,17 @@ class TimingPipeline:
 
         # Parameters
         self.psr_id = None
-        self.toa_jumps = toa_jumps
+        self.toa_jumps = source.jumps_dict()
         self.run_checkers = run_checkers
         self.run_dealiasing = run_dealiasing
-        self.path_psr_dir = psr_dir
-        self.path_data_archives = data_archives
-        self.path_db = f"{self.path_psr_dir}/champss_timing.sqlite3.db"
-        self.path_pulse_template = f"{self.path_psr_dir}/paas.std"
-        self.path_timing_model = f"{self.path_psr_dir}/pulsar.par"
-        self.path_timing_model_bakdir = f"{self.path_psr_dir}/parfile_bak"
-        self.path_timing_model_initial = f"{self.path_timing_model_bakdir}/initial_parfile.bak"
-        self.path_timing_config = f"{self.path_psr_dir}/champss_timing.config"
+        self.path_psr_dir = source.psrdir
+        self.path_data_archives = source.data_dict()
+        self.path_db = source.paths.db
+        self.path_pulse_template = source.paths.template
+        self.path_timing_model = source.paths.parfile
+        self.path_timing_model_bakdir = source.paths.parfile_bakdir
+        self.path_timing_model_initial = source.paths.parfile_initial
+        self.path_timing_config = source.paths.config
         self.path_diagnostic_plot = f"{self.path_psr_dir}/champss_diagnostic.pdf"
         # self.path_mcmc_report = f"{self.path_psr_dir}/mcmc_report.pdf"
         self.info_ars_mjds = []

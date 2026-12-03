@@ -34,8 +34,17 @@ if args.keep_parfile and args.par is None:
 
 # Check inputs before touching anything
 try:
-    updater = CLITimingSourceUpdater(TIMING_SOURCES_PATH, args.psr, TMG_MASTER_DB_PATH, cli_config.config["backends"], logger=logger.copy())
-    template_info = updater.check(par=args.par, template=args.template, keep_parfile=args.keep_parfile, allow_missing=args.allow_missing)
+    updater = CLITimingSourceUpdater(
+        TIMING_SOURCES_PATH, args.psr, TMG_MASTER_DB_PATH, cli_config.config["backends"], 
+        parfile=args.par, 
+        template=args.template, 
+        keep_parfile=args.keep_parfile, 
+        allow_missing=args.allow_missing, 
+        ncpus=args.ncpus, 
+        run_checkers=not args.skip_checkers, 
+        run_dealiasing=not args.skip_dealiasing, 
+        logger=logger.copy()
+    )
 except Exception as e:
     logger.error(f"Invalid input: {e}")
     sys.exit(1)
@@ -58,16 +67,12 @@ else:
         print(f"Continuing in {2 - i} seconds...", end="\r")
         time.sleep(1)
 
-# Update
-updater.backup()
+# Update (the timing source is restored from the snapshot if anything fails)
 try:
-    update_notes = updater.apply(par=args.par, template=args.template, template_info=template_info, keep_parfile=args.keep_parfile)
-    n_timed = updater.rebuild(update_notes, n_pools=args.ncpus, run_checkers=not args.skip_checkers, run_dealiasing=not args.skip_dealiasing)
+    n_timed, snapshot_path = updater.update()
 except (Exception, KeyboardInterrupt):
-    logger.error(f"Update failed for {args.psr}. Please refer to the traceback below. ")
+    logger.error(f"Update failed for {args.psr} and the timing source has been restored. Please refer to the traceback below. ")
     logger.error(traceback.format_exc())
-    updater.restore()
     sys.exit(1)
 
-backup_zip = updater.finalize()
-logger.success(f"Timing source {args.psr} updated ({n_timed} timing rerun). Backup saved to {backup_zip}")
+logger.success(f"Timing source {args.psr} updated ({n_timed} timing rerun). Backup saved to {snapshot_path}")
