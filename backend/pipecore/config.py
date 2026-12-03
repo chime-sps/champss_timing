@@ -22,6 +22,18 @@ def load_template(template):
         "md5": md5
     }
 
+def load_parfile(parfile):
+    """Helper function to load parfile text and compute md5"""
+
+    # Read parfile (keep line endings as they are)
+    with open(parfile, "r", newline="") as f:
+        text = f.read()
+
+    return {
+        "text": text, 
+        "md5": utils.get_md5sum(parfile)
+    }
+
 class config():
     def __init__(self, path=False, template=False, logger=logger(), db_path=None, db_hdl=None):
         self.db_hdl = db_hdl
@@ -168,6 +180,7 @@ class config():
         else:
             if not self.compare_config(self.data, db_config):
                 self.logger.error("Config file and database config do not match. This may be due to a change in the config file after the timing was first started. Please resolve this issue manually.")
+                self.logger.error("If the template (paas.std) was replaced on purpose, run the update tool (python champss_timing update --psr <psr>) to apply it.")
                 self.logger.error("Local config:")
                 self.logger.error(self.data, layer=1)
                 self.logger.error("Database config:")

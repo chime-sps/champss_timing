@@ -1,8 +1,6 @@
 import copy
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.ndimage import gaussian_filter
-from astropy.coordinates import SkyCoord
 
 from ..utils.data_quality import data_quality_utils
 from ..utils.correlation import discrete_shifts, fourier_shifts
@@ -52,6 +50,13 @@ def get_template_from_archive(filename):
     psr = ar.get_psr()
 
     return Template(amps, dm=dm, psr=psr)
+
+def get_template_from_stacked_data(stacked_data, psr="Template"):
+    return Template(
+        stacked_data.get_profile(),
+        psr=psr,
+        dm=stacked_data.dm()
+    )
 
 class Template(list):
     """A pulse profile template that behaves like a list of floats."""

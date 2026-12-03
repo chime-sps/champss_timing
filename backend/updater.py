@@ -4,7 +4,9 @@ import shutil
 
 from backend.pipeline import TimingPipeline
 from backend.datastores.database import database
-from backend.pipecore.config import load_template
+import difflib
+
+from backend.pipecore.config import load_template, load_parfile
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
@@ -23,9 +25,23 @@ class TimingSourceUpdater:
         # Check the timing source
         self.source.validate()
 
+        # Template md5 and initial parfile (text and md5) recorded in the database (None if not recorded)
+        self.recorded = self.__get_recorded()
+
+        # If no parfile or template is given, look for the ones changed in place
+        self.detected_changes = []
+        if self.parfile is None and self.template is None:
+            if self.__template_changed():
+                self.template = self.source.paths.template
+                self.detected_changes.append("template")
+            if self.__initial_parfile_changed():
+                self.parfile = self.source.paths.parfile_initial
+                self.keep_parfile = self.__get_n_timing_info() > 1 # only the initial parfile was changed (pulsar.par is reset if timing restarts from scratch)
+                self.detected_changes.append("initial_parfile")
+
         # Check if there's something to update
         if self.parfile is None and self.template is None:
-            raise ValueError("Nothing to update: both parfile and template are None.")
+            raise ValueError("Nothing to update: no parfile or template given, and the template and initial parfile in the pulsar directory match the ones recorded in the database.")
 
         # Check if the parfile is valid
         if self.parfile is not None:
@@ -36,11 +52,11 @@ class TimingSourceUpdater:
 
         # Check if the template is valid
         self.template_info = None
-        if template is not None:
+        if self.template is not None:
             try:
-                self.template_info = load_template(template)
+                self.template_info = load_template(self.template)
             except Exception as e:
-                raise ValueError(f"Failed to load template '{template}': {e}")
+                raise ValueError(f"Failed to load template '{self.template}': {e}")
 
         # With only one timing info, the update reruns timing from scratch, which requires pulsar.par to match the initial parfile
         if self.parfile is not None and self.keep_parfile and self.__get_n_timing_info() == 1:
@@ -63,6 +79,58 @@ class TimingSourceUpdater:
 
         with database(self.source.paths.db, readonly=True, logger=self.logger.copy()) as db:
             return len(db.get_all_timing_info())
+
+    def __get_recorded(self):
+        """Get the template md5 and the initial parfile's text and md5 recorded in the database."""
+
+        if not os.path.exists(self.source.paths.db):
+            return {"template": None, "initial_parfile": None}
+
+        with database(self.source.paths.db, readonly=True, logger=self.logger.copy()) as db:
+            config = db.get_all_config()
+
+        initial_parfile = config.get("__initial_parfile", {})
+        return {
+            "template": config.get("__template", {}).get("md5"),
+            "initial_parfile": initial_parfile if "text" in initial_parfile else None
+        }
+
+    def __template_changed(self):
+        """Check if the template in the pulsar directory differs from the one recorded in the database."""
+
+        if self.recorded["template"] is None:
+            return False
+
+        return self.recorded["template"] != self.__md5_or_none(self.source.paths.template)
+
+    def __initial_parfile_changed(self):
+        """Check if the initial parfile in the pulsar directory differs from the one recorded in the database."""
+
+        if self.recorded["initial_parfile"] is None:
+            self.logger.warning("The initial parfile's text and md5 are not recorded in the database (they will be recorded by the next pipeline run), so changes to the initial parfile cannot be detected. ")
+            return False
+
+        if not os.path.isfile(self.source.paths.parfile_initial):
+            return False
+
+        return self.recorded["initial_parfile"]["text"] != load_parfile(self.source.paths.parfile_initial)["text"]
+
+    def get_initial_parfile_diff(self):
+        """Get the difference between the recorded initial parfile and the new one (as a list of unified diff lines). Returns an empty list if the initial parfile is not updated."""
+
+        if self.parfile is None:
+            return []
+
+        # Old initial parfile (recorded in the database, or the current file if not recorded)
+        if self.recorded["initial_parfile"] is not None:
+            old_text = self.recorded["initial_parfile"]["text"]
+        elif os.path.isfile(self.source.paths.parfile_initial):
+            old_text = load_parfile(self.source.paths.parfile_initial)["text"]
+        else:
+            old_text = ""
+
+        new_text = load_parfile(self.parfile)["text"]
+        return list(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(), fromfile="initial parfile (recorded)", tofile=f"initial parfile (new: {self.parfile})", lineterm=""))
 
     def __get_missing_archives(self):
         """Get the archives that cannot be reprocessed (i.e., their existing TOAs would be lost after the update)."""
@@ -131,14 +199,16 @@ class TimingSourceUpdater:
             "backup": snapshot_path,
             "replaced_parfile": self.parfile is not None and not self.keep_parfile,
             "initial_parfile": {
-                "old_md5": self.__md5_or_none(self.source.paths.parfile_initial),
-                "new_md5": self.__md5_or_none(self.source.paths.parfile_initial)
+                "old_md5": (self.recorded["initial_parfile"] or {}).get("md5") or self.__md5_or_none(self.source.paths.parfile_initial),
+                "new_md5": self.__md5_or_none(self.source.paths.parfile_initial) # <- this is always the current (if no need to update) or new one anyway
             },
             "template": {
-                "old_md5": self.__md5_or_none(self.source.paths.template),
-                "new_md5": self.__md5_or_none(self.source.paths.template)
+                "old_md5": self.recorded["template"] or self.__md5_or_none(self.source.paths.template),
+                "new_md5": self.__md5_or_none(self.source.paths.template) # <- again, this is always the current (if no need to update) or new one anyway
             }
         }
+        # if len(self.detected_changes) > 0:
+        #     update_notes["detected_changes"] = self.detected_changes
 
         # Replace parfile
         if self.parfile is not None:
@@ -172,6 +242,10 @@ class TimingSourceUpdater:
             if self.template is not None:
                 self.logger.info("Updating template in database")
                 db.insert_config({"__template": self.template_info})
+
+            # Update initial parfile stored in database
+            if self.parfile is not None:
+                db.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
 
             # Remove all TOAs and archive info so that all archives will be reprocessed
             self.logger.info("Removing all TOAs and archive info from database")

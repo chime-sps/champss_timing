@@ -9,7 +9,7 @@ import numpy as np
 from .pipecore.timing import timing
 from .pipecore.preprocessing import preprocessing
 from .pipecore.plot import plot
-from .pipecore.config import config
+from .pipecore.config import config, load_parfile
 from .pipecore.checker import checker
 from .pipecore.dealias import dealias
 from .io.archive import ArchiveReader
@@ -172,6 +172,9 @@ class TimingPipeline:
         self.archives = archives_
 
     def run(self):
+        # Record md5 of the initial parfile if not recorded yet (for backward compatibility from previous pipeline versions)
+        self.db_record_initial_parfile()
+
         # Preprocess all untimed archives and extract TOAs before timing
         self.preprocess()
 
@@ -272,6 +275,7 @@ class TimingPipeline:
                     raise Exception(f"Initial parfile {self.source.paths.parfile_initial} exists and does not match the current timing model. Please remove the file or update the file to match the current timing model. ")
             else:
                 shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
+                self.db_record_initial_parfile(overwrite=True)
         else:
             self.logger.info(f"Last timing info found: ")
             self.logger.data("Timestamp", last_timing_info["timestamp"])
@@ -464,6 +468,15 @@ class TimingPipeline:
 
         return ar_list
 
+    def db_record_initial_parfile(self, overwrite=False):
+        # Record the initial parfile's text and md5 in database to keep track of the changes to the file
+        if not os.path.isfile(self.source.paths.parfile_initial):
+            return
+
+        if overwrite or "text" not in self.db_hdl.get_all_config().get("__initial_parfile", {}):
+            self.db_hdl.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
+            self.logger.debug(f"Recorded the initial parfile in database ({self.source.paths.parfile_initial})")
+
     def preprocess(self):
         # Get all archives that do not have any toas in the database
         ar_list_untimed = self.db_get_untimed_archives(self.select_archives(list(self.archives.values())))
@@ -474,6 +487,7 @@ class TimingPipeline:
         # Create initial parfile as needed (used for dedispersion)
         if not os.path.isfile(self.source.paths.parfile_initial):
             shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
+            self.db_record_initial_parfile(overwrite=True)
 
         self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
         with preprocessing(
