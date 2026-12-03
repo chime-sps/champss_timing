@@ -64,7 +64,7 @@ class database:
             self.conn = sqlite3.connect(self.psr_db)
         self.cur = self.conn.cursor()
 
-    def initialize(self, self_check=True):
+    def initialize(self, self_check=True, check_timing_info=True):
         if self.readonly:
             return
         
@@ -97,11 +97,11 @@ class database:
         
         # check integrity
         if self_check:
-            self.self_check()
+            self.self_check(check_timing_info=check_timing_info)
 
         self.conn.commit()
 
-    def self_check(self):
+    def self_check(self, check_timing_info=True):
         # Check if filenames in toas and archive_info are consistent
 
         ## Get filenames from toas and archive_info
@@ -127,7 +127,9 @@ class database:
                 self.cur.execute("DELETE FROM archive_info WHERE filename = ?", (filename,))
                 self.conn.commit()
 
-        # Check if files in timing_info are consistent with filenames in toas
+        # Check if files in timing_info are consistent with filenames in toas (skipped when TOAs are being regenerated, e.g., timing source update)
+        if not check_timing_info:
+            return
 
         ## Get filenames from toas and archive_info again (it might have been modified)
         self.cur.execute("SELECT filename FROM toas")

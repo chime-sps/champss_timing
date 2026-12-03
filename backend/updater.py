@@ -277,7 +277,7 @@ class TimingSourceUpdater:
         - n_timed: Number of timed days.
         """
 
-        self.logger.info("Reprocessing all archives and rerunning the latest timing. A warning about filenames in timing_info but not in toas is expected until the TOAs are regenerated. ")
+        self.logger.info("Reprocessing all archives and rerunning the latest timing. ")
         with TimingPipeline(
                 source=self.source,
                 run_checkers=self.run_checkers,

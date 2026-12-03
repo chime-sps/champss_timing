@@ -98,14 +98,14 @@ class TimingPipeline:
         # Print git version
         self.logger.success(f"CHAMPSS Timing Pipeline ({utils.get_version_hash()})")
 
-        # Initialize DB
-        self.db_hdl.initialize()
+        # Initialize DB (TOAs of timed files are missing until they are regenerated when rebuilding after a timing source update)
+        self.db_hdl.initialize(check_timing_info=self.update_notes is None)
 
         # Initialize archive_cache
         self.archive_cache.initialize()
 
         # Initialize database
-        self.db_hdl.initialize()
+        self.db_hdl.initialize(check_timing_info=self.update_notes is None)
 
         # Clear logger cache
         self.logger.clear_log_cache()
