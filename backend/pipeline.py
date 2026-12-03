@@ -47,23 +47,20 @@ class TimingPipeline:
 
         # Parameters
         self.psr_id = None
-        self.toa_jumps = source.jumps_dict()
         self.run_checkers = run_checkers
         self.run_dealiasing = run_dealiasing
-        self.path_psr_dir = source.psrdir
-        self.path_data_archives = source.data_dict()
-        self.path_db = source.paths.db
-        self.path_pulse_template = source.paths.template
-        self.path_timing_model = source.paths.parfile
-        self.path_timing_model_bakdir = source.paths.parfile_bakdir
-        self.path_timing_model_initial = source.paths.parfile_initial
-        self.path_timing_config = source.paths.config
-        self.path_diagnostic_plot = f"{self.path_psr_dir}/champss_diagnostic.pdf"
-        # self.path_mcmc_report = f"{self.path_psr_dir}/mcmc_report.pdf"
+        self.source = source
+        # self.path_mcmc_report = f"{source.psrdir}/mcmc_report.pdf"
         self.info_ars_mjds = []
         self.info_ars_paths = []
         self.info_first_mjd = 0
         self.info_last_mjd = 0
+
+        # Get data to process
+        self.archives = self.source.data_dict()
+
+        # Get TOA jumps
+        self.toa_jumps = self.source.jumps_dict()
 
         # Settings
         self.n_pools = n_pools
@@ -90,13 +87,9 @@ class TimingPipeline:
                 if not os.path.isdir(self.tempfolder):
                     os.makedirs(self.tempfolder, exist_ok=True)
 
-        # Format psr_dir
-        if self.path_psr_dir.endswith("/"):
-            self.path_psr_dir = self.path_psr_dir[0:-1]
-
         # Objects
-        self.db_hdl = database(self.path_db, logger=self.logger)
-        self.archive_cache = archive_cache(self.path_psr_dir, db_hdl=self.db_hdl, logger=self.logger.copy())
+        self.db_hdl = database(self.source.paths.db, logger=self.logger)
+        self.archive_cache = archive_cache(self.source.psrdir, db_hdl=self.db_hdl, logger=self.logger.copy())
 
         # Timing config
         self.timing_config = {}
@@ -119,64 +112,64 @@ class TimingPipeline:
         
         # Load config
         self.timing_config = config(
-            path=self.path_timing_config, 
-            template=self.path_pulse_template, 
+            path=self.source.paths.config, 
+            template=self.source.paths.template, 
             logger=self.logger.copy(), 
             db_hdl=self.db_hdl
         ).to_dict()
 
         # Get psr id
-        self.psr_id = self.path_psr_dir.split("/")[-1]
+        self.psr_id = self.source.psr
         
         # Check number of data archives
-        if len(self.path_data_archives) < 2:
+        if len(self.archives) < 2:
             raise ValueError("No enough data archives to perform timing (at least 2 needed)")
 
         # Sort data archives by MJD key
-        self.path_data_archives = {k: v for k, v in sorted(self.path_data_archives.items(), key=lambda item: item[0])}
-        # self.path_data_archives = dict(sorted(self.path_data_archives.items()))
+        self.archives = {k: v for k, v in sorted(self.archives.items(), key=lambda item: item[0])}
+        # self.archives = dict(sorted(self.archives.items()))
 
         # ignore archive that has mjds earlier than self.timing_config["ignore_mjds"]["earlier_than"]
-        for mjd in list(self.path_data_archives.keys()):
+        for mjd in list(self.archives.keys()):
             if mjd < self.timing_config["ignore_mjds"]["earlier_than"]:
                 self.logger.debug(f"Archive mjd:{mjd} is ignored due to the earlier_than setting in the config file. ")
-                del self.path_data_archives[mjd]
+                del self.archives[mjd]
             if mjd > self.timing_config["ignore_mjds"]["later_than"]:
                 self.logger.debug(f"Archive mjd:{mjd} is ignored due to the later_than setting in the config file. ")
-                del self.path_data_archives[mjd]
+                del self.archives[mjd]
 
         # Get first and last MJD
-        self.info_ars_mjds = list(self.path_data_archives.keys())
-        self.info_ars_paths = list(self.path_data_archives.values())
-        self.info_first_mjd = list(self.path_data_archives.keys())[0]
-        self.info_last_mjd = list(self.path_data_archives.keys())[-1]
+        self.info_ars_mjds = list(self.archives.keys())
+        self.info_ars_paths = list(self.archives.values())
+        self.info_first_mjd = list(self.archives.keys())[0]
+        self.info_last_mjd = list(self.archives.keys())[-1]
             
         # Check folder exists
-        if not os.path.isdir(self.path_psr_dir):
-            raise FileNotFoundError(f"Directory {self.path_psr_dir} not found for pulsar directory")
-        if not os.path.isdir(self.path_timing_model_bakdir):
-            os.makedirs(self.path_timing_model_bakdir)
-            self.logger.debug(f"Created timing model backup directory {self.path_timing_model_bakdir}")
+        if not os.path.isdir(self.source.psrdir):
+            raise FileNotFoundError(f"Directory {self.source.psrdir} not found for pulsar directory")
+        if not os.path.isdir(self.source.paths.parfile_bakdir):
+            os.makedirs(self.source.paths.parfile_bakdir)
+            self.logger.debug(f"Created timing model backup directory {self.source.paths.parfile_bakdir}")
 
         # Check model and template exist
-        if not os.path.isfile(self.path_pulse_template):
-            raise FileNotFoundError(f"File {self.path_pulse_template} not found for pulse template")
-        if not os.path.isfile(self.path_timing_model):
-            raise FileNotFoundError(f"File {self.path_timing_model} not found for timing model")
+        if not os.path.isfile(self.source.paths.template):
+            raise FileNotFoundError(f"File {self.source.paths.template} not found for pulse template")
+        if not os.path.isfile(self.source.paths.parfile):
+            raise FileNotFoundError(f"File {self.source.paths.parfile} not found for timing model")
 
         # Remove non-existent data archives
-        path_data_archives_ = {}
-        for mjd in self.path_data_archives:
-            for this_archive_info in self.path_data_archives[mjd]:
+        archives_ = {}
+        for mjd in self.archives:
+            for this_archive_info in self.archives[mjd]:
                 # Skip non-existent files
                 if not os.path.isfile(this_archive_info["path"]):
                     self.logger.warning(f"File {this_archive_info['path']} not found for data archive. Skipping.")
                     continue
                 # Add existing file to the new dictionary
-                if mjd not in path_data_archives_:
-                    path_data_archives_[mjd] = []
-                path_data_archives_[mjd].append(this_archive_info)
-        self.path_data_archives = path_data_archives_
+                if mjd not in archives_:
+                    archives_[mjd] = []
+                archives_[mjd].append(this_archive_info)
+        self.archives = archives_
 
     def run(self):
         # Preprocess all untimed archives and extract TOAs before timing
@@ -191,19 +184,19 @@ class TimingPipeline:
 
                 # if n_timed == 1:
                 if n_timed == 0:
-                    # plot(db_hdl=self.db_hdl).diagnostic(savefig=self.path_diagnostic_plot)
+                    # plot(db_hdl=self.db_hdl).diagnostic(savefig=self.source.paths.diagnostic_plot)
                     self.logger.success(f"No additional file for timing. ")
                     break
 
                 # Remove existing diagnostic plot, then will be created again below
-                if os.path.isfile(self.path_diagnostic_plot):
-                    os.remove(self.path_diagnostic_plot)
+                if os.path.isfile(self.source.paths.diagnostic_plot):
+                    os.remove(self.source.paths.diagnostic_plot)
 
                 break
             n_timed += 1
 
         # If no diagnostic plot, create one
-        if not os.path.isfile(self.path_diagnostic_plot):
+        if not os.path.isfile(self.source.paths.diagnostic_plot):
             # Update model for cached archives
             self.logger.debug(f"Updating model for all cached archives")
             # self.archive_cache.update_model(jumps=self.toa_jumps, n_pools=self.n_pools, tempdir=self.tempfolder)
@@ -211,14 +204,14 @@ class TimingPipeline:
 
             # Create diagnostic plot
             self.logger.info(f"Creating diagnostic plot")
-            plot(db_hdl=self.db_hdl).diagnostic(savefig=self.path_diagnostic_plot)
+            plot(db_hdl=self.db_hdl).diagnostic(savefig=self.source.paths.diagnostic_plot)
 
             # Create diagnostics for sidereal day aliasing
             if self.run_dealiasing:
                 dealias(
-                    psr_dir=self.path_psr_dir, 
+                    psr_dir=self.source.psrdir, 
                     db_hdl=self.db_hdl, 
-                    archive_files=self.path_data_archives, 
+                    archive_files=self.archives, 
                     jumps=self.toa_jumps, 
                     potential_fit_params=self.timing_config["settings"]["fit_params"],
                     n_subints=self.timing_config["dealiasing"]["n_subints"], 
@@ -236,7 +229,7 @@ class TimingPipeline:
             # Run checker
             if self.run_checkers:
                 checker(
-                    psr_dir=self.path_psr_dir, 
+                    psr_dir=self.source.psrdir, 
                     db_hdl=self.db_hdl, 
                     psr_id=self.psr_id, 
                     logger=self.logger.copy()
@@ -246,8 +239,8 @@ class TimingPipeline:
             self.logger.success("Script finished. ")
                 
             # Save log
-            self.logger.info(f"Saving log to {self.path_psr_dir}/champss_timing.log")
-            self.logger.save_log(f"{self.path_psr_dir}/champss_timing.log")
+            self.logger.info(f"Saving log to {self.source.paths.log}")
+            self.logger.save_log(self.source.paths.log)
 
         return {"n_timed": n_timed}
     
@@ -267,18 +260,18 @@ class TimingPipeline:
                 self.logger.error(f"Invalid n_initial_toas ({n_initial_toas}) in the config file. It must be an integer >= 2. ")
                 return {"status": "error"}
             self.logger.info(f"Starting timing with the first {n_initial_toas} observations. ")
-            mjds = list(self.path_data_archives.keys())[0:n_initial_toas]
-            # mjds = self.get_densiest_mjds(list(self.path_data_archives.keys()))
-            archives = [self.path_data_archives[mjd] for mjd in mjds]
+            mjds = list(self.archives.keys())[0:n_initial_toas]
+            # mjds = self.get_densiest_mjds(list(self.archives.keys()))
+            archives = [self.archives[mjd] for mjd in mjds]
             fit_params = ["F0"]
             potential_fit_params = []
 
             # Create initial parfile
-            if os.path.isfile(self.path_timing_model_initial):
-                if open(self.path_timing_model_initial).read() != open(self.path_timing_model).read():
-                    raise Exception(f"Initial parfile {self.path_timing_model_initial} exists and does not match the current timing model. Please remove the file or update the file to match the current timing model. ")
+            if os.path.isfile(self.source.paths.parfile_initial):
+                if open(self.source.paths.parfile_initial).read() != open(self.source.paths.parfile).read():
+                    raise Exception(f"Initial parfile {self.source.paths.parfile_initial} exists and does not match the current timing model. Please remove the file or update the file to match the current timing model. ")
             else:
-                shutil.copy(self.path_timing_model, self.path_timing_model_initial)
+                shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
         else:
             self.logger.info(f"Last timing info found: ")
             self.logger.data("Timestamp", last_timing_info["timestamp"])
@@ -294,16 +287,16 @@ class TimingPipeline:
             # find the index of the next mjd to process
             mjds = []
             archives = []
-            for idx, mjd in enumerate(list(self.path_data_archives.keys())): 
+            for idx, mjd in enumerate(list(self.archives.keys())): 
                 if mjd >= last_mjd + self.timing_config["settings"]["fit_every_n_days"]:
-                    mjds = list(self.path_data_archives.keys())[0:idx+1]
-                    archives = [self.path_data_archives[i] for i in mjds]
+                    mjds = list(self.archives.keys())[0:idx+1]
+                    archives = [self.archives[i] for i in mjds]
                     break
             
             if mjds == [] or archives == []:
-                if len(last_timing_info["obs_mjds"]) != len(self.path_data_archives):
+                if len(last_timing_info["obs_mjds"]) != len(self.archives):
                     missing_mjds = []
-                    for mjd in self.path_data_archives:
+                    for mjd in self.archives:
                         if mjd not in last_timing_info["obs_mjds"]:
                             missing_mjds.append(mjd)
                     self.logger.warning(f"No additional file since the last timing. However, not all files are processed. ")
@@ -314,10 +307,10 @@ class TimingPipeline:
 
             # The method below may not work properly with plotting and not very useful in current implementation (since we run timing every day)
             # # find the nearest mjd to the last mjd
-            # mjds = last_timing_info["obs_mjds"] + [self.get_nearest_mjd(list(self.path_data_archives.keys()), last_timing_info["obs_mjds"])]
-            # archives = [self.path_data_archives[i] for i in mjds]
+            # mjds = last_timing_info["obs_mjds"] + [self.get_nearest_mjd(list(self.archives.keys()), last_timing_info["obs_mjds"])]
+            # archives = [self.archives[i] for i in mjds]
             # # check whether there are more files to process
-            # if len(last_timing_info["obs_mjds"]) == len(self.path_data_archives):
+            # if len(last_timing_info["obs_mjds"]) == len(self.archives):
             #     return {"status": "no_files"}
 
             # get the fit_params
@@ -374,16 +367,16 @@ class TimingPipeline:
             self.logger.data(f"Potential Fit params: {potential_fit_params}")
             self.logger.data(f"MJD range: {min(mjds)} - {max(mjds)}")
             self.logger.data(f"Number of Observations: {len(mjds)} ({len(ar_list_untimed)} skipped)")
-            self.logger.data(f"Input timing model: {self.path_timing_model}")
+            self.logger.data(f"Input timing model: {self.source.paths.parfile}")
 
             self.logger.success("======== Running timing modules ========")
             self.logger.level_up()
             with timing(
-                par = self.path_timing_model,
-                par_initial = self.path_timing_model_initial,
-                std = self.path_pulse_template,
+                par = self.source.paths.parfile,
+                par_initial = self.source.paths.parfile_initial,
+                std = self.source.paths.template,
                 jumps = self.toa_jumps,
-                output_dir = self.path_psr_dir,
+                output_dir = self.source.psrdir,
                 n_pools = self.n_pools, 
                 reset_params = self.timing_config["settings"]["reset_params"],
                 workspace_cleanup = self.workspace_cleanup, 
@@ -432,12 +425,12 @@ class TimingPipeline:
                 self.db_insert_timing_info(ar_list_filtered, mjds, tim.pint)
 
                 # Backup old timing model
-                backup_filename = f"{self.path_timing_model_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
+                backup_filename = f"{self.source.paths.parfile_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
                 backup_filename = utils.no_overwriting_name(backup_filename) # Avoid overwriting
-                self.logger.debug(f" Backing up old timing model: {self.path_timing_model} > {backup_filename}")
-                shutil.copy(self.path_timing_model, f"{backup_filename}")
-                self.logger.debug(f" Writing new timing model > {self.path_timing_model}")
-                shutil.copy(tim.par_output, self.path_timing_model)
+                self.logger.debug(f" Backing up old timing model: {self.source.paths.parfile} > {backup_filename}")
+                shutil.copy(self.source.paths.parfile, f"{backup_filename}")
+                self.logger.debug(f" Writing new timing model > {self.source.paths.parfile}")
+                shutil.copy(tim.par_output, self.source.paths.parfile)
 
                 # Finishing and print summary
                 self.logger.success(f"Timing module finished")
@@ -447,7 +440,7 @@ class TimingPipeline:
             self.logger.level_down()
             self.logger.success("======== Timing completed ========")
         except Exception as e:
-            self.logger.error(f"Timing failed for {self.path_psr_dir}. Please refer to the traceback below. ")
+            self.logger.error(f"Timing failed for {self.source.psrdir}. Please refer to the traceback below. ")
             self.logger.error(traceback.format_exc())
             return {"status": "error"}
 
@@ -473,20 +466,20 @@ class TimingPipeline:
 
     def preprocess(self):
         # Get all archives that do not have any toas in the database
-        ar_list_untimed = self.db_get_untimed_archives(self.select_archives(list(self.path_data_archives.values())))
+        ar_list_untimed = self.db_get_untimed_archives(self.select_archives(list(self.archives.values())))
         if len(ar_list_untimed) == 0:
             self.logger.debug("No untimed archive to preprocess. ")
             return
 
         # Create initial parfile as needed (used for dedispersion)
-        if not os.path.isfile(self.path_timing_model_initial):
-            shutil.copy(self.path_timing_model, self.path_timing_model_initial)
+        if not os.path.isfile(self.source.paths.parfile_initial):
+            shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
 
         self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
         with preprocessing(
             ars = ar_list_untimed,
-            std = self.path_pulse_template,
-            par_initial = self.path_timing_model_initial,
+            std = self.source.paths.template,
+            par_initial = self.source.paths.parfile_initial,
             archive_cache = self.archive_cache,
             dedisperse = True,
             n_pools = self.n_pools,
@@ -838,7 +831,7 @@ class TimingPipeline:
     
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is not None:
-            self.logger.error(f"A fetal error occurred while timing for {self.path_psr_dir}. Script exited.")
+            self.logger.error(f"A fetal error occurred while timing for {self.source.psrdir}. Script exited.")
             raise exc_type(exc_value).with_traceback(traceback)
         self.cleanup()
         

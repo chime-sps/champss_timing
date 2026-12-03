@@ -18,6 +18,8 @@ class TimingSourcePaths:
     parfile_bakdir: str
     parfile_initial: str
     archive_cache: str
+    diagnostic_plot: str
+    log: str
 
     # Paths that must exist for timing for validation
     required = ["parfile", "template"]
@@ -241,8 +243,8 @@ class TimingSourceSnapshots:
 class TimingSource:
     def __init__(self, sourcedir, psr, logger=logger()):
         self.sourcedir = sourcedir
-        self.psr = psr
-        self.psrdir = f"{self.sourcedir}/{psr}"
+        self.psr = psr.rstrip("/") # this could happen from a tab completion
+        self.psrdir = f"{self.sourcedir}/{self.psr}"
         self.logger = logger
 
         # Check if psrdir exists
@@ -257,7 +259,9 @@ class TimingSource:
             template=f"{self.psrdir}/paas.std",
             parfile_bakdir=f"{self.psrdir}/parfile_bak",
             parfile_initial=f"{self.psrdir}/parfile_bak/initial_parfile.bak",
-            archive_cache=f"{self.psrdir}/__champss_archive_cache__"
+            archive_cache=f"{self.psrdir}/__champss_archive_cache__",
+            diagnostic_plot=f"{self.psrdir}/champss_diagnostic.pdf",
+            log=f"{self.psrdir}/champss_timing.log"
         )
 
         # Setup snapshots
