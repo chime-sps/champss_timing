@@ -39,9 +39,17 @@ class TimingSourceUpdater:
                 self.keep_parfile = self.__get_n_timing_info() > 1 # only the initial parfile was changed (pulsar.par is reset if timing restarts from scratch)
                 self.detected_changes.append("initial_parfile")
 
+            # If nothing was changed in place, use the latest timing model as the new initial parfile
+            # (only if the initial parfile is recorded, otherwise changes to the initial parfile cannot be ruled out)
+            if len(self.detected_changes) == 0 and self.recorded["initial_parfile"] is not None:
+                if load_parfile(self.source.paths.parfile)["text"] != self.recorded["initial_parfile"]["text"]:
+                    self.parfile = self.source.paths.parfile
+                    self.keep_parfile = self.__get_n_timing_info() > 1 # pulsar.par is already in place
+                    self.detected_changes.append("timing_model")
+
         # Check if there's something to update
         if self.parfile is None and self.template is None:
-            raise ValueError("Nothing to update: no parfile or template given, and the template and initial parfile in the pulsar directory match the ones recorded in the database.")
+            raise ValueError("Nothing to update: no parfile or template given, the template and initial parfile in the pulsar directory match the ones recorded in the database (or the initial parfile is not recorded yet), and the latest timing model is the same as the initial parfile.")
 
         # Check if the parfile is valid
         if self.parfile is not None:

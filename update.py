@@ -17,7 +17,7 @@ cli_config = CLIConfig(load_error=False)
 logger = logger()
 
 # Parse arg
-parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. If neither --par nor --template is given, the template (paas.std) and initial parfile (parfile_bak/initial_parfile.bak) changed in place are used.")
+parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. If neither --par nor --template is given, the template (paas.std) and initial parfile (parfile_bak/initial_parfile.bak) changed in place are used, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile.")
 parser.add_argument("--psr", type=str, required=True, help="Pulsar name.")
 parser.add_argument("--par", type=str, default=None, help="New initial parfile.")
 parser.add_argument("--template", type=str, default=None, help="New pulse template.")
@@ -51,7 +51,9 @@ except Exception as e:
 
 # Show information
 print(f"Updating timing source: {args.psr}")
-if len(updater.detected_changes) > 0:
+if "timing_model" in updater.detected_changes:
+    print("Template and initial parfile are unchanged. Update the initial parfile to the latest parfile.")
+elif len(updater.detected_changes) > 0:
     print(f"Changed in place (detected): {', '.join(updater.detected_changes)}")
 print(f"New initial parfile: {updater.parfile}")
 print(f"Replace current timing model (pulsar.par): {updater.parfile is not None and not updater.keep_parfile}")
