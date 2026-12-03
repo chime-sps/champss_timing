@@ -55,7 +55,7 @@ def get_template_from_stacked_data(stacked_data, psr="Template"):
     return Template(
         stacked_data.get_profile(),
         psr=psr,
-        dm=stacked_data.dm()
+        dm=stacked_data.dm
     )
 
 class Template(list):
