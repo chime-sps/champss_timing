@@ -12,7 +12,6 @@ from collections import deque
 from globus_sdk.scopes import TransferScopes
 from backend.datastores.tmg_master import tmg_master
 from backend.utils.utils import utils
-from backend.utils.notification import notification
 from backend.utils.logger import logger
 from cli.config import CLIConfig
 
@@ -92,14 +91,12 @@ def login_and_get_transfer_client(*, scopes=TransferScopes.all):
 
 # parse arguments
 parser = argparse.ArgumentParser(description='Transfer files using Globus')
-parser.add_argument('--mute', action='store_true', help='Mute the slack message')
 parser.add_argument('--refresh_token', action='store_true', help='Refresh the token')
 parser.add_argument('--test_token', action='store_true', help='Test the token')
 args = parser.parse_args()
 
 cli_config = CLIConfig()
 CLIENT_ID = cli_config.config["user_defined"]["globus"]["client_id"]
-SLACK_TOKEN = cli_config.config["slack_token"]["chime"]
 source_collection_id = cli_config.config["user_defined"]["globus"]["source_collection_id"]
 dest_collection_id = cli_config.config["user_defined"]["globus"]["dest_collection_id"]
 source_dir_fm = cli_config.config["user_defined"]["globus"]["source_dir_fm"]
@@ -113,12 +110,6 @@ heartbeat_url = cli_config.config["user_defined"]["heartbeat_url_cedar_narval"]
 ###################################################
 # Initialize helper functions                     #
 ###################################################
-
-if args.mute:
-    SLACK_TOKEN = False
-
-# Notification
-slack = notification(SLACK_TOKEN)
 
 # Logger
 logger = logger()
@@ -192,8 +183,7 @@ except Exception as e:
             logger.info("Required scope", e.info.consent_required.required_scopes)
     
 
-    # Send slack notification
-    slack.send_urgent_message(f"Globus token expired / not found. Please login to Globus to get a new token. ")
+    logger.error(f"Globus token expired / not found. Please login to Globus to get a new token. ")
     exit()
 
 if args.test_token:
@@ -266,7 +256,7 @@ logger.debug("Transferring files...")
 # Check if there are files to be transferred
 if len(files) == 0:
     logger.success("No files to transfer. ")
-    slack.send_success_message(f"No files to transfer. No Globus task initiated.")
+    logger.success(f"No files to transfer. No Globus task initiated.")
     exit()
 
 # Create transfering task
@@ -285,15 +275,15 @@ for f in files:
 try:
     task_id = do_submit(transfer_client)
 except Exception as err:
-    slack.send_urgent_message(f"Failed to initiate Globus transfer task. Please check if the token is still valid.  (`{err}`)")
+    logger.error(f"Failed to initiate Globus transfer task. Please check if the token is still valid.  (`{err}`)")
     exit()
 
 ###################################################
 # Finishing the script                            #
 ###################################################
 
-# Send success message
-slack.send_success_message(f"Globus transfer task initiated ({len(files)} files). Please check the status in the [Globus portal](https://app.globus.org/activity/{task_id}/overview).")
+# Log success message
+logger.success(f"Globus transfer task initiated ({len(files)} files). Please check the status in the [Globus portal](https://app.globus.org/activity/{task_id}/overview).")
 
 # send heartbeat
 logger.debug("Sending heartbeat...")

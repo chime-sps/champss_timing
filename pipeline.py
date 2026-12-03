@@ -8,8 +8,8 @@ import tqdm
 import sys
 import argparse
 from multiprocessing import Pool
-from backend import champss_timing
-from backend.utils import notification, logger, utils
+from backend.pipeline import TimingPipeline
+from backend.utils import logger, utils
 from backend.datastores import database, tmg_master
 from cli.config import CLIConfig
 
@@ -26,7 +26,6 @@ logger = logger.logger()
 parser = argparse.ArgumentParser(description="CHAMPSS Timing Main Pipeline.")
 parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use.")
 parser.add_argument("--psr", type=str, help="Pulsar name (run timing for all pulsars if not specified).")
-parser.add_argument("--slack-token", type=str, help="Slack token.")
 parser.add_argument("--no-beep", action="store_true", help="Disable beep sound at the end of the script.")
 parser.add_argument("--no-cleanup", action="store_true", default=False, help="Disable cleaning up temporary files after pipeline run.")
 parser.add_argument("--skip-checkers", action="store_true", default=False, help="Skip running checkers after timing.")
@@ -46,7 +45,6 @@ if args.skip_dealiasing:
 
 print(f"Number of CPUs: {args.ncpus}")
 print(f"Pulsar: {args.psr}")
-print(f"Slack token: {args.slack_token}")
 print(f"Run checkers: {run_checkers}")
 print(f"Run dealiasing: {run_dealiasing}")
 print(f"Clean up temporary files: {not args.no_cleanup}")
@@ -62,31 +60,12 @@ TEMPLATE_FILENAME = "paas.std"
 BACKENDS = cli_config.config["backends"]
 N_POOL = args.ncpus
 
-# Slack tokens
-if args.slack_token is not None:
-    if args.slack_token in cli_config.config["slack_token"]:
-        print(f"Using {args.slack_token} slack token.")
-        SLACK_TOKEN = cli_config.config["slack_token"][args.slack_token]
-        SLACK_TOKEN = {
-            "CHANNEL_ID": cli_config.config["slack_token"][args.slack_token]["CHANNEL_ID"],
-            "SLACK_BOT_TOKEN": cli_config.config["slack_token"][args.slack_token]["SLACK_BOT_TOKEN"],
-            "SLACK_APP_TOKEN": cli_config.config["slack_token"][args.slack_token]["SLACK_APP_TOKEN"]
-        }
-    else:
-        raise ValueError("Known slack token name.")
-else:
-    print("Disabling slack notification.")
-    SLACK_TOKEN = False
-
 # Format jumps and labels
 JUMPS = {}
 LABELS = {}
 for bknd in BACKENDS:
     JUMPS[bknd] = BACKENDS[bknd]["jump"]
     LABELS[bknd] = BACKENDS[bknd]["label"]
-
-# Initialize handlers
-noti = notification.notification(SLACK_TOKEN)
 
 # Fetch master db
 with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tm_hdl:
@@ -152,14 +131,13 @@ for d in pulsar_data:
     try:
         # Start timing
         logger.debug(f"Starting pipeline for {d['id']}")
-        with champss_timing.champss_timing(
+        with TimingPipeline(
                 psr_dir=d["dir"],
                 data_archives=d["data"],
                 toa_jumps=JUMPS, 
                 run_checkers=run_checkers,
                 run_dealiasing=run_dealiasing,
                 logger=logger.copy(),
-                slack_token=SLACK_TOKEN,
                 workspace_cleanup=not args.no_cleanup,
                 n_pools=N_POOL
         ) as ctim:

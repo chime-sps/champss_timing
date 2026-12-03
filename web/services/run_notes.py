@@ -5,8 +5,13 @@ import sqlite3
 import threading
 import shutil
 from queue import Queue
-from slack_bolt import App
-from slack_bolt.adapter.socket_mode import SocketModeHandler
+try:
+    # Try to import slack api (only needed for the slack run notes service)
+    from slack_bolt import App
+    from slack_bolt.adapter.socket_mode import SocketModeHandler
+    slack_bolt_loaded = True
+except ImportError:
+    slack_bolt_loaded = False
 from backend.utils.logger import logger
 from backend.utils.utils import utils
 
@@ -245,6 +250,10 @@ class RunNotes:
 
 class SlackRunNotes:
     def __init__(self, notebook_path, slack_token, psrs=[]):
+        # Make sure slack api is available
+        if not slack_bolt_loaded:
+            raise Exception("Slack API (\"slack_bolt\") is not installed. Please install using `pip install slack_bolt`")
+
         # Define variables
         self.notebook = RunNotes(notebook_path, check_same_thread=False)
         self.SLACK_BOT_TOKEN = slack_token["SLACK_BOT_TOKEN"]

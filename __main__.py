@@ -42,6 +42,7 @@ if __name__ == "__main__":
         "truncate": "Truncate source database.",
         "masterdb": "Run master database utilities.",
         "add": "Add new timing sources through an interactive CLI.",
+        "update": "Update the initial parfile and/or template of a timing source.",
         "config": "Show or edit the configuration file.", 
         "info": "Show information about timing sources.",
         "misc": "Run user-defined miscellaneous scripts."

@@ -24,7 +24,6 @@ class dealias:
             max_n_files=120, 
             n_bins=128, 
             n_freqs=256, 
-            smooth=0, 
             recent_threshold=90 * 24 * 3600, 
             workspace="/tmp", 
             cleanup=True, 
@@ -40,7 +39,6 @@ class dealias:
         self.min_snr_per_subint = min_snr_per_subint
         self.n_bins = n_bins
         self.n_freqs = n_freqs
-        self.smooth = smooth
         self.recent_threshold = recent_threshold
         self.workspace = workspace
         self.max_n_files = max_n_files

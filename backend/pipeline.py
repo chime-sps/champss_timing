@@ -6,20 +6,20 @@ import traceback
 import astropy.units as u
 import numpy as np
 
+from .pipecore import timing
+from .pipecore import preprocessing
+from .pipecore import plot
+from .pipecore import config
+from .pipecore import checker
+from .pipecore import dealias
 from .io.archive import ArchiveReader
-from .pipecore.timing import timing
-from .pipecore.plot import plot
-from .pipecore.config import config
-from .pipecore.checker import checker
-from .pipecore.dealias import dealias
 from .datastores.database import database
 from .datastores.archive_cache import archive_cache
 from .utils.logger import logger
 from .utils.utils import utils
-from .utils.notification import notification
 
-class champss_timing:
-    def __init__(self, psr_dir, data_archives, toa_jumps={}, run_checkers=True, run_dealiasing=True, slack_token=False, timing_mode="opd", n_pools=4, workspace_cleanup=True, logger=logger()):
+class TimingPipeline:
+    def __init__(self, psr_dir, data_archives, toa_jumps={}, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, logger=logger()):
         """
         CHAMPSS timing pipeline
 
@@ -29,8 +29,6 @@ class champss_timing:
             Path to the directory containing the pulsar data
         data_archives : dict
             List of data archives to be processed
-        slack_token : dict
-            Slack token for notification
         timing_mode : str
             Timing mode to be used (opd, mpd)
             opd: One TOA a day
@@ -39,6 +37,8 @@ class champss_timing:
             Number of pools to be used for multiprocessing
         workspace_cleanup : bool
             Clean up workspace after timing
+        update_notes : dict
+            Notes of a timing source update, attached to the next timing info (with TIMING_SOURCE_UPDATED remark)
         logger : logger
             Logger object for logging
 
@@ -74,6 +74,7 @@ class champss_timing:
         self.tempfolder = "auto"
         self.workspace_cleanup = workspace_cleanup
         self.timing_mode = timing_mode
+        self.update_notes = update_notes
 
         # If slurm is used, set workspace to $SLURM_TMPDIR
         if "SLURM_TMPDIR" in os.environ:
@@ -98,7 +99,6 @@ class champss_timing:
         # Objects
         self.db_hdl = database(self.path_db, logger=self.logger)
         self.archive_cache = archive_cache(self.path_psr_dir, db_hdl=self.db_hdl, logger=self.logger.copy())
-        self.noti_hdl = notification(slack_token)
 
         # Timing config
         self.timing_config = {}
@@ -181,6 +181,9 @@ class champss_timing:
         self.path_data_archives = path_data_archives_
 
     def run(self):
+        # Preprocess all untimed archives and extract TOAs before timing
+        self.preprocess()
+
         n_timed = 0
         while True:
             timing_res = self.timing()
@@ -225,7 +228,6 @@ class champss_timing:
                     max_n_files=self.timing_config["dealiasing"]["max_n_files"], 
                     n_bins=self.timing_config["dealiasing"]["n_bins"], 
                     n_freqs=self.timing_config["dealiasing"]["n_freqs"], 
-                    smooth=self.timing_config["dealiasing"]["smooth"], 
                     recent_threshold=self.timing_config["dealiasing"]["recent_threshold"], 
                     workspace=self.workspace_root, 
                     cleanup=self.workspace_cleanup, 
@@ -238,14 +240,12 @@ class champss_timing:
                 checker(
                     psr_dir=self.path_psr_dir, 
                     db_hdl=self.db_hdl, 
-                    noti_hdl=self.noti_hdl, 
                     psr_id=self.psr_id, 
                     logger=self.logger.copy()
                 ).check(save=True)
 
             # End of the script
             self.logger.success("Script finished. ")
-            self.noti_hdl.send_message(f"Timing finished for {n_timed} days of data. ", psr_id=self.psr_id)
                 
             # Save log
             self.logger.info(f"Saving log to {self.path_psr_dir}/champss_timing.log")
@@ -264,7 +264,12 @@ class champss_timing:
         archives = []
         if last_timing_info["timestamp"] == 0:
             self.logger.info("No timing info found, starting from scratch. ")
-            mjds = list(self.path_data_archives.keys())[0:2]
+            n_initial_toas = self.timing_config["settings"]["n_initial_toas"]
+            if not isinstance(n_initial_toas, int) or n_initial_toas < 2:
+                self.logger.error(f"Invalid n_initial_toas ({n_initial_toas}) in the config file. It must be an integer >= 2. ")
+                return {"status": "error"}
+            self.logger.info(f"Starting timing with the first {n_initial_toas} observations. ")
+            mjds = list(self.path_data_archives.keys())[0:n_initial_toas]
             # mjds = self.get_densiest_mjds(list(self.path_data_archives.keys()))
             archives = [self.path_data_archives[mjd] for mjd in mjds]
             fit_params = ["F0"]
@@ -306,7 +311,7 @@ class champss_timing:
                     self.logger.warning(f"No additional file since the last timing. However, not all files are processed. ")
                     self.logger.warning(f"This warning may be fixed by the next timing. ")
                     self.logger.warning(f"If this warning presists, restart timing for this source from scratch may fix the issue. ")
-                    self.noti_hdl.send_urgent_message(f"No additional file since the last timing, but not all files are processed. Restart timing for this source from scratch would fix the issue (missing_mjds={missing_mjds}). ", psr_id=self.psr_id)
+                    self.logger.warning(f"Missing MJDs: {missing_mjds}")
                 return {"status": "no_files"}
 
             # The method below may not work properly with plotting and not very useful in current implementation (since we run timing every day)
@@ -335,16 +340,7 @@ class champss_timing:
                 return {"status": "error"} 
 
         # Check timing mode
-        ar_list = []
-        if self.timing_mode == "opd":
-            for i, ar_info in enumerate(archives):
-                ar_list.append(ar_info[0])
-                self.logger.debug(f"OPD: MJD{ar_info[0]['mjd']} -> {ar_info[0]['label']} ({utils.get_archive_id(ar_info[0]['path'])})")
-        elif self.timing_mode == "mpd":
-            for ar_info in archives:
-                ar_list += ar_info
-        else:
-            raise ValueError("Invalid timing mode. ")
+        ar_list = self.select_archives(archives)
 
         # # Check if mcmc report is needed
         # mcmc_report = None # None = not generate the report
@@ -363,28 +359,35 @@ class champss_timing:
 
         # Run timing
         try:
+            # Skip archives without TOAs (i.e., failed in preprocessing)
+            # ^ they will be retried in the next run until they are marked as corrupted in masterdb
             ar_list_untimed = self.db_get_untimed_archives(ar_list)
+
+            if len(ar_list_untimed) > 0:
+                self.logger.warning("The following archives will be skipped due to missing TOAs:")
+                for ar_info in ar_list_untimed:
+                    self.logger.warning(f"Skipping {ar_info['path']} ", layer=1)
+                    ar_list.remove(ar_info)
+                self.logger.warning("(These archives will be retried in the next run until they are marked as corrupted in masterdb.)", layer=1)
+
             self.logger.info(f"Timing module input parameters: ")
             self.logger.data(f"Number of input files: {len(ar_list)}")
             self.logger.data(f"Fit params: {fit_params}")
             self.logger.data(f"Potential Fit params: {potential_fit_params}")
             self.logger.data(f"MJD range: {min(mjds)} - {max(mjds)}")
-            self.logger.data(f"Number of Observations: {len(mjds)} ({len(ar_list_untimed)} untimed)")
+            self.logger.data(f"Number of Observations: {len(mjds)} ({len(ar_list_untimed)} skipped)")
             self.logger.data(f"Input timing model: {self.path_timing_model}")
 
             self.logger.success("======== Running timing modules ========")
             self.logger.level_up()
             with timing(
-                ars = ar_list_untimed, # Only run for those archive that does not have any toas in the database
                 par = self.path_timing_model,
                 par_initial = self.path_timing_model_initial,
                 std = self.path_pulse_template,
                 jumps = self.toa_jumps,
-                dedisperse = True, 
-                par_output = f"{self.path_timing_model}.timingoutput", 
+                output_dir = self.path_psr_dir,
                 n_pools = self.n_pools, 
                 reset_params = self.timing_config["settings"]["reset_params"],
-                filters = self.timing_config["settings"]["use_filters"],
                 workspace_cleanup = self.workspace_cleanup, 
                 logger = self.logger.copy(),
                 workspace_root = self.workspace_root
@@ -393,43 +396,6 @@ class champss_timing:
                 self.logger.debug(f" > Initializing modules")
                 tim.initialize()
                 
-                # Process archive as needed
-                if len(ar_list_untimed) > 0:
-                    ## Check if all archives are cached
-                    if not self.archive_cache.archives_exists(tim.fs):
-                        ### Process archives
-                        self.logger.debug(f" > Preparing data")
-                        tim.prepare()
-                        ### Sanity check for bad_percentage
-                        if (np.array(tim.psrchive.bad_percentage) > 0.70).any():
-                            self.noti_hdl.send_urgent_message(f"Bad channel percentage > 70% (usually ~30% for CHIME/Pulsar, ~50% for CHAMPSS). Please check the diagnostic plot. ", psr_id=self.psr_id)
-                            self.noti_hdl.send_code(tim.psrchive.bad_percentage, psr_id=self.psr_id)
-                        if (np.array(tim.psrchive.bad_percentage) < 0.65).any():
-                            self.noti_hdl.send_urgent_message(f"Bad channel percentage < 5% (usually ~30% for CHIME/Pulsar, ~50% for CHAMPSS). Please check the diagnostic plot. ", psr_id=self.psr_id)
-                            self.noti_hdl.send_code(tim.psrchive.bad_percentage, psr_id=self.psr_id)
-                    else:
-                        ### Copy from cache
-                        self.logger.debug(f" > All archives are cached. Copying from cache... ")
-                        for f in tim.fs:
-                            self.archive_cache.get_archive(f, f"{f}.clfd.FTp")
-                            self.logger.debug(f"[Archive] {f} -> {f}.clfd.FTp copied from cache. ", layer=1)
-
-                    ## Getting TOAs
-                    self.logger.debug(f" > Getting TOAs")
-                    tim.get_toas()
-
-                    ## Save TOAs to timing database
-                    self.logger.debug(f" > Saving TOAs")
-                    for f in tim.fs:
-                        if(self.db_insert_timfile(f"{f}.clfd.FTp.tim", ar_list) == 0):
-                            self.logger.warning(f"No TOA created from {f}. Placeholder with INVALID_TOA remark has created. ", layer=1)
-                            self.db_insert_invalid_toa(f)
-
-                    ## Save cache archive and information to database
-                    self.logger.debug(f" > Saving and caching archive information")
-                    for i, f in enumerate(tim.fs):
-                        self.archive_cache.add_archive(f"{f}.clfd.FTp", tim.rcvrs[i])
-
                 # Apply quality check threshold
                 self.logger.debug(f" > Applying quality check thresholds")
                 ar_list_filtered = self.archive_cache.filter_archives_by_quality_checks(ar_list, checks=self.timing_config["settings"]["use_quality_checks"])
@@ -467,6 +433,14 @@ class champss_timing:
                 self.logger.debug(f"Saving timing info to database")
                 self.db_insert_timing_info(ar_list_filtered, mjds, tim.pint)
 
+                # Backup old timing model
+                backup_filename = f"{self.path_timing_model_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
+                backup_filename = utils.no_overwriting_name(backup_filename) # Avoid overwriting
+                self.logger.debug(f" Backing up old timing model: {self.path_timing_model} > {backup_filename}")
+                shutil.copy(self.path_timing_model, f"{backup_filename}")
+                self.logger.debug(f" Writing new timing model > {self.path_timing_model}")
+                shutil.copy(tim.par_output, self.path_timing_model)
+
                 # Finishing and print summary
                 self.logger.success(f"Timing module finished")
                 self.logger.debug(tim.pint.f.get_summary(), layer=1)
@@ -477,23 +451,68 @@ class champss_timing:
         except Exception as e:
             self.logger.error(f"Timing failed for {self.path_psr_dir}. Please refer to the traceback below. ")
             self.logger.error(traceback.format_exc())
-            self.noti_hdl.send_urgent_message(f"Timing failed for {self.path_psr_dir}. Please refer to the traceback in the following message. ", psr_id=self.psr_id)
-            self.noti_hdl.send_code(traceback.format_exc(), psr_id=self.psr_id)
             return {"status": "error"}
-
-        # Backup old timing model
-        backup_filename = f"{self.path_timing_model_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
-        backup_filename = utils.no_overwriting_name(backup_filename) # Avoid overwriting
-        self.logger.debug(f" Backing up old timing model: {self.path_timing_model} > {backup_filename}")
-        shutil.copy(self.path_timing_model, f"{backup_filename}")
-        self.logger.debug(f" Writing new timing model > {self.path_timing_model}")
-        shutil.copy(f"{self.path_timing_model}.timingoutput", self.path_timing_model)
 
         # Finish
         self.logger.success("Timing completed. ")
         self.logger.level_down()
 
         return {"status": "success"}
+
+    def select_archives(self, archives):
+        ar_list = []
+        if self.timing_mode == "opd":
+            for i, ar_info in enumerate(archives):
+                ar_list.append(ar_info[0])
+                self.logger.debug(f"OPD: MJD{ar_info[0]['mjd']} -> {ar_info[0]['label']} ({utils.get_archive_id(ar_info[0]['path'])})")
+        elif self.timing_mode == "mpd":
+            for ar_info in archives:
+                ar_list += ar_info
+        else:
+            raise ValueError("Invalid timing mode. ")
+
+        return ar_list
+
+    def preprocess(self):
+        # Get all archives that do not have any toas in the database
+        ar_list_untimed = self.db_get_untimed_archives(self.select_archives(list(self.path_data_archives.values())))
+        if len(ar_list_untimed) == 0:
+            self.logger.debug("No untimed archive to preprocess. ")
+            return
+
+        # Create initial parfile as needed (used for dedispersion)
+        if not os.path.isfile(self.path_timing_model_initial):
+            shutil.copy(self.path_timing_model, self.path_timing_model_initial)
+
+        self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
+        with preprocessing(
+            ars = ar_list_untimed,
+            std = self.path_pulse_template,
+            par_initial = self.path_timing_model_initial,
+            archive_cache = self.archive_cache,
+            dedisperse = True,
+            n_pools = self.n_pools,
+            filters = self.timing_config["settings"]["use_filters"],
+            workspace_cleanup = self.workspace_cleanup,
+            logger = self.logger.copy(),
+            workspace_root = self.workspace_root
+        ) as prep:
+            prep_res = prep.run()
+
+            # Save TOAs to timing database
+            self.logger.debug(f"Saving TOAs -> database")
+            for this_res in prep_res["done"]:
+                if(self.db_insert_timfile(this_res["tim"], ar_list_untimed) == 0):
+                    self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
+                    self.db_insert_invalid_toa(this_res["ar"]["path"])
+
+        # Log failed archives (no placeholder so that they will be retried in the next run)
+        if len(prep_res["failed"]) > 0:
+            failed_txt = "\n".join([f"{this_res['ar']['path']}: {this_res['reason']}" for this_res in prep_res["failed"]])
+            self.logger.warning(f"Preprocessing failed for {len(prep_res['failed'])} archives. They will be retried in the next run. ")
+            self.logger.warning(failed_txt, layer=1)
+
+        self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives. ")
 
     def db_insert_timing_info(self, ar_list_filtered, mjds, pint):
         # Get PINT objects
@@ -540,6 +559,23 @@ class champss_timing:
         chi2 = fitted_params["CHI2"].value
         chi2_reduced = fitted_params["CHI2R"].value
 
+        # Prepare the payload for notes
+        notes = {
+            "fitted_parfile": pint_f.model.as_parfile(),
+            "fitted_summary": pint_f.get_summary(),
+            "fitted_mjds": residual_mjds_list,
+            "bad_toa_mjds": bad_toa_mjds_list,
+            "bad_toa_residuals": {"val": bad_residuals_list, "err": bad_residuals_err_list},
+            "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
+            "remark": list(pint_f_remarks)
+        }
+
+        # Attach update notes to the first timing info after a timing source update
+        if self.update_notes is not None:
+            notes["remark"].append("TIMING_SOURCE_UPDATED")
+            notes["update"] = self.update_notes
+            self.update_notes = None
+
         # Insert timing info
         self.db_hdl.insert_timing_info(
             files = archive_ids,
@@ -549,15 +585,7 @@ class champss_timing:
             chi2 = chi2,
             chi2_reduced = chi2_reduced,
             fitted_params = fitted_params_dict,
-            notes = {
-                "fitted_parfile": pint_f.model.as_parfile(), 
-                "fitted_summary": pint_f.get_summary(), 
-                "fitted_mjds": residual_mjds_list, 
-                "bad_toa_mjds": bad_toa_mjds_list, 
-                "bad_toa_residuals": {"val": bad_residuals_list, "err": bad_residuals_err_list}, 
-                "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
-                "remark": pint_f_remarks
-            }
+            notes = notes
         )
     
     def db_insert_timfile(self, timfile, ar_list):
@@ -586,6 +614,11 @@ class champss_timing:
                 raise Exception(f"Archive {splitted[0]} not found in the archive list (unknown TOA). ")
             
             self.logger.debug(f"[TOA] filename={utils.get_archive_id(splitted[0])}, freq={splitted[1]}, toa={splitted[2]}, toa_err={splitted[3]}, telescope={splitted[4]}, label={ar_info['label']}", layer=1)
+
+            # Make sure the error is non-zero (PINT complains if toa_err is zero)
+            if float(splitted[3]) == 0:
+                self.logger.warning(f"Skipping TOA with zero error: {this_toa}", layer=1)
+                continue
 
             self.db_hdl.insert_toa(
                 filename = utils.get_archive_id(splitted[0]), # set only the filename as the index, otherwise the ws id will be different...
@@ -808,6 +841,6 @@ class champss_timing:
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is not None:
             self.logger.error(f"A fetal error occurred while timing for {self.path_psr_dir}. Script exited.")
-            # self.noti_hdl.send_urgent_message(f"A fetal error occurred while timing for {self.path_psr_dir}. Script exited.")
             raise exc_type(exc_value).with_traceback(traceback)
         self.cleanup()
+        

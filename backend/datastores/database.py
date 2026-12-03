@@ -117,13 +117,13 @@ class database:
         ## Check if filenames are consistent
         for filename in toas_filenames:
             if filename not in archive_filenames:
-                self.logger.warning(f"WARNING: Filename {filename} in table[toas] but not in table[archive_info]. Removing entry filename={filename} from table[toas]")
+                self.logger.warning(f"!!!Filename {filename} in table[toas] but not in table[archive_info]. Removing entry filename={filename} from table[toas]")
                 self.cur.execute("DELETE FROM toas WHERE filename = ?", (filename,))
                 self.conn.commit()
 
         for filename in archive_filenames:
             if filename not in toas_filenames:
-                self.logger.warning(f"WARNING: Filename {filename} in table[archive_info] but not in table[toas]. Removing entry filename={filename} from table[archive_info]")
+                self.logger.warning(f"!!!Filename {filename} in table[archive_info] but not in table[toas]. Removing entry filename={filename} from table[archive_info]")
                 self.cur.execute("DELETE FROM archive_info WHERE filename = ?", (filename,))
                 self.conn.commit()
 
@@ -140,21 +140,38 @@ class database:
         files = [json.loads(file[0]) for file in files]
 
         ## Check if filenames are consistent
-        for file in files:
-            for filename in file:
-                if filename not in toas_filenames:
-                    self.logger.error(f"VERY IMPORTANT WARNING: Filename \"{filename}\" in table[timing_info] but not in table[toas]. This might cause issues with plotting and due to errors in the processing. Please resolve this issue manually.")
+        toas_filenames = set(toas_filenames)
+        missing_filenames = sorted(set(filename for file in files for filename in file if filename not in toas_filenames))
+        if len(missing_filenames) > 0:
+            self.logger.error(f"!!!{len(missing_filenames)} filenames in table[timing_info] but not in table[toas]. This might cause issues with plotting and due to errors in the processing. Please resolve this issue manually.")
+            self.logger.error(f"The list of missing filenames: ")
+            for filename in missing_filenames:
+                self.logger.error(filename, layer=1)
     
     def truncate_timing_info(self, show_warning=True):
         if show_warning:
-            self.logger.warning("WARNING: Emptying timing_info table")
+            self.logger.warning("!!!Emptying timing_info table")
             input("Press Enter to continue...")
         self.cur.execute("DELETE FROM timing_info")
         self.conn.commit()
 
+    def truncate_toas(self, show_warning=True):
+        if show_warning:
+            self.logger.warning("!!!Emptying toas table")
+            input("Press Enter to continue...")
+        self.cur.execute("DELETE FROM toas")
+        self.conn.commit()
+
+    def truncate_archive_info(self, show_warning=True):
+        if show_warning:
+            self.logger.warning("!!!Emptying archive_info table")
+            input("Press Enter to continue...")
+        self.cur.execute("DELETE FROM archive_info")
+        self.conn.commit()
+
     def remove_timing_info(self, mjd_later_than, show_warning=True):
         if show_warning:
-            self.logger.warning(f"WARNING: Removing timing_info entries with obs_mjd later than {mjd_later_than}")
+            self.logger.warning(f"!!!Removing timing_info entries with obs_mjd later than {mjd_later_than}")
             input("Press Enter to continue...")
 
         timing_info = self.get_all_timing_info()
@@ -472,14 +489,14 @@ class database:
     
     def truncate_dealias_history(self, show_warning=True):
         if show_warning:
-            self.logger.warning("WARNING: Emptying dealias_history table")
+            self.logger.warning("!!!Emptying dealias_history table")
             input("Press Enter to continue...")
         self.cur.execute("DELETE FROM dealias_history")
         self.conn.commit()
     
     def remove_dealias_history(self, mjd_later_than=None, timestamp_later_than=None, show_warning=True):
         if show_warning:
-            self.logger.warning(f"WARNING: Removing dealias_history entries with obs_mjd later than {mjd_later_than}")
+            self.logger.warning(f"!!!Removing dealias_history entries with obs_mjd later than {mjd_later_than}")
             input("Press Enter to continue...")
 
         if timestamp_later_than is None:
@@ -555,7 +572,7 @@ class database:
 
     def truncate_config(self, show_warning=True):
         if show_warning:
-            self.logger.warning("WARNING: Emptying config table")
+            self.logger.warning("!!!Emptying config table")
             input("Press Enter to continue...")
         self.cur.execute("DELETE FROM config")
         self.conn.commit()

@@ -80,9 +80,9 @@ class utils:
     @staticmethod
     def get_version_hash():
         try:
-            return "v2." + subprocess.check_output(['git', '-C', os.path.dirname(os.path.realpath(__file__)), 'rev-parse', '--short', 'HEAD']).decode().strip()
+            return "v3." + subprocess.check_output(['git', '-C', os.path.dirname(os.path.realpath(__file__)), 'rev-parse', '--short', 'HEAD']).decode().strip()
         except:
-            return "v2." + "unknown"
+            return "v3." + "unknown"
 
     @staticmethod
     def mjd_to_timestamp(mjd):
@@ -156,6 +156,14 @@ class utils:
             raise Exception("Failed to read DM from parfile")
 
         return None
+
+    @staticmethod
+    def parfile_has_name(parfile):
+        parfile_content = open(parfile, "r").read()
+        for line in parfile_content.split("\n"):
+            if line.strip().startswith("PSR") or line.strip().startswith("PSRJ"):
+                return True
+        return False
 
     @staticmethod
     def read_start_end_from_parfile(parfile, raise_exception=True):

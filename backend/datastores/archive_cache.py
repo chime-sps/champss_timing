@@ -103,6 +103,10 @@ class archive_cache:
     def archive_exists(self, filename):
         return os.path.exists(f"{self.cache_dir}/{self.utils.get_archive_id(filename)}")
     
+    def archive_info_exists(self, filename):
+        """Check if archive info exists in the database."""
+        return self.db_hdl.get_archive_info_by_filename(self.utils.get_archive_id(filename))["timestamp"] != 0
+
     def archives_exists(self, filenames):
         for f in filenames:
             if not self.archive_exists(f):

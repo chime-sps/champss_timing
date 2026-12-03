@@ -1,9 +1,33 @@
-astropy>=4.3.1
-Flask>=2.0.2
-matplotlib>=3.5.0
-numpy>=1.19.2
+# CHAMPSS timing pipeline dependencies
+#
+# PSRCHIVE (with python bindings), DSPSR and TEMPO2 are not pip-installable. Set up the environment with conda first:
+#   conda create -n champss_timing -c conda-forge python=3.12 psrchive dspsr tempo2 pint-pulsar "numpy=1.26" numba
+#   conda activate champss_timing
+#   pip install -r backend/requirements.txt
+#
+# numpy must stay < 2: conda-forge PSRCHIVE builds and clfd require numpy 1.x (and numpy >= 2.4 breaks astropy < 7.2).
+# numba comes from conda above; pip would try to build llvmlite from source on some platforms.
+
+numpy>=1.26,<2.0
 scipy>=1.7.1
-slack_bolt>=1.20.1
+astropy>=4.3.1
+matplotlib>=3.5.0
+pandas>=1.3,<3.0
 tqdm>=4.62.3
-pint-pulsar
-clfd
+pint-pulsar>=1.1
+emcee>=3.1
+corner>=2.2
+uncertainties>=3.1
+multiprocess>=0.70
+loguru>=0.7
+requests>=2.26
+Flask>=2.0.2
+slack_bolt>=1.20.1 # Slack notifications for checkers and the web server run notes bot
+GitPython>=3.1
+
+# sigpyproc 2.x requires numpy >= 2, so use the 1.x series (not on PyPI)
+sigpyproc @ git+https://github.com/FRBs/sigpyproc3@v1.2.0
+# CHAMPSS fork of clfd for the reasons:
+# - CHIME has linear feeds that records polarisations as XX and YY, while the original clfd expects circular feeds (RR and LL)
+# - upstream v1.0+ dropped the -e/--ext option used by the pipeline
+clfd @ git+https://github.com/chime-sps/champss_clfd

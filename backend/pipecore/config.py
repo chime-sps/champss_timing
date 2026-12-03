@@ -6,6 +6,22 @@ from ..utils.utils import utils
 from ..datastores.database import database
 from ..io.archive import ArchiveReader
 
+def load_template(template):
+    """Helper function to load template and compute md5"""
+
+    # Read template
+    profile_template = ArchiveReader(template)
+    amps = profile_template.get_amps(tolist=True)
+
+    # Compute md5
+    md5 = utils.get_md5sum(template)
+    
+
+    return {
+        "amps": amps, 
+        "md5": md5
+    }
+
 class config():
     def __init__(self, path=False, template=False, logger=logger(), db_path=None, db_hdl=None):
         self.db_hdl = db_hdl
@@ -13,27 +29,27 @@ class config():
         self.logger = logger
         self.data = {
             "settings": {
-                "fit_every_n_days": 1,
-                "reset_params": True, 
-                "fit_params": ["F0", "F1", "RAJ", "DECJ"], 
-                "use_filters": [], 
-                "use_quality_checks": [],
+                "fit_every_n_days": 1, # number of toas fitting every iteration
+                "n_initial_toas": 2, # number of initial toas to start timing with
+                "reset_params": True, # whether to reset parameters before fitting
+                "fit_params": ["F0", "F1", "RAJ", "DECJ"], # list of parameters to fit
+                "use_filters": [], # list of filters to apply (see pipecore/filters.py)
+                "use_quality_checks": [], # list of quality checks to apply
             }, 
             "ignore_mjds": {
-                "earlier_than": 0,
-                "later_than": 999999,
+                "earlier_than": 0, # ignore mjds earlier than this value
+                "later_than": 999999, # ignore mjds later than this value
             }, 
             "metadata": {
-                "tag": "untagged"
+                "tag": "untagged" # metadata tag for the configuration
             }, 
             "dealiasing": {
-                "n_subints": 8, 
-                "min_snr_per_subint": 15.0, 
-                "max_n_files": 200,
-                "n_bins": 128, 
-                "n_freqs": 256, 
-                "smooth": 0, 
-                "recent_threshold": 90 * 24 * 3600, 
+                "n_subints": 8, # number of sub-integrations
+                "min_snr_per_subint": 15.0, # minimum SNR per sub-integration
+                "max_n_files": 200, # maximum number of files to cap
+                "n_bins": 128, # number of profile bins
+                "n_freqs": 256, # number of frequency channels
+                "recent_threshold": 90 * 24 * 3600, # threshold for recent data in seconds
             }
         }
 
@@ -66,6 +82,13 @@ class config():
             self.logger.error(f"Template file '{template}' does not exist. Please provide a valid template file.")
             raise FileNotFoundError(f"Template file '{template}' does not exist.")
 
+        # Load template
+        try:
+            template_info = load_template(template)
+        except FileNotFoundError:
+            self.logger.error(f"Failed to load template file '{template}'.")
+            raise
+
         # Load config file
         with open(path, "r") as file:
             self.data_loaded = json.load(file)
@@ -85,11 +108,7 @@ class config():
                 self.logger.info(f"Set '{key}.{sub_key}' to '{self.data[key][sub_key]}'.")
 
         # Load standard profile template
-        profile_template = ArchiveReader(template, dedisperse=False) # assuming the template is a 1D timing archive data
-        self.data["__template"] = {
-            "amps": profile_template.get_amps(tolist=True), 
-            "md5": utils.get_md5sum(template)
-        }
+        self.data["__template"] = template_info
         self.logger.info(f"Loaded profile template from '{template}'")
                 
     def to_dict(self):

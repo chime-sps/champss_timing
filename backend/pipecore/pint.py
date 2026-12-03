@@ -45,6 +45,7 @@ class pint_handler():
         self.toas = f"{self_super.workspace}/pulsar.tim"
         self.model = f"{self_super.workspace}/pulsar.par"
         self.model_output = self_super.par_output
+        self.output_dir = self_super.output_dir
         self.reset_params = self_super.reset_params
         self.logger = self_super.logger.copy()
         self.n_pools = self_super.n_pools
@@ -742,9 +743,9 @@ class pint_handler():
             if isinstance(self.f, MCMCFitter):
                 savefig = "mcmc_report.pdf"
 
-            # Check if the model output is set
-            if(self.model_output != False):
-                savefig = os.path.join(os.path.dirname(self.model_output), savefig)
+            # Check if the output directory is set
+            if(self.output_dir != False):
+                savefig = os.path.join(self.output_dir, savefig)
 
         # Check if the fitter is MCMC
         if isinstance(self.f, MCMCFitter):
