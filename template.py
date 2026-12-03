@@ -8,13 +8,15 @@ from backend.datastores import database
 from backend.tools.template_utils import StackTemplate, get_template_from_archive, get_template_from_stacked_data
 from backend.utils.logger import logger
 
-def run_paas(filename, output, center, logger):
-    while True:
+def run_paas(filename, output, center, logger, max_retries=3):
+    for attempt in range(1, max_retries + 1):
         try:
             subprocess.run(["paas", "-i", filename, "-s", output], check=True)
             break
         except subprocess.CalledProcessError as e:
-            logger.error(f"An error occurred while running paas: {e}")
+            logger.error(f"An error occurred while running paas (attempt {attempt}/{max_retries}): {e}")
+            if attempt == max_retries:
+                raise
             logger.info("Retrying...")
             time.sleep(0.5)
 
