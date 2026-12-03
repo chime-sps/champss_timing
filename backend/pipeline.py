@@ -104,9 +104,6 @@ class TimingPipeline:
         # Initialize archive_cache
         self.archive_cache.initialize()
 
-        # Initialize database
-        self.db_hdl.initialize(check_timing_info=self.update_notes is None)
-
         # Clear logger cache
         self.logger.clear_log_cache()
         
