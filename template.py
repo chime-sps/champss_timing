@@ -1,10 +1,28 @@
 import argparse
 import os
+import time
+import subprocess
 
 from cli.config import CLIConfig
 from backend.datastores import database
 from backend.tools.template_utils import StackTemplate, get_template_from_archive, get_template_from_stacked_data
 from backend.utils.logger import logger
+
+def run_paas(filename, output, center, logger):
+    while True:
+        try:
+            subprocess.run(["paas", "-i", filename, "-s", output], check=True)
+            break
+        except subprocess.CalledProcessError as e:
+            logger.error(f"An error occurred while running paas: {e}")
+            logger.info("Retrying...")
+            time.sleep(0.5)
+
+    if center:
+        template = get_template_from_archive(output)
+        template.center()
+        template.to_archive(output)
+        logger.info(f"Template centered and saved to {output}")
 
 # Load configuration
 cli_config = CLIConfig(load_error=False)
@@ -35,6 +53,7 @@ subparser_stack = subparsers.add_parser(
 subparser_stack.add_argument("-p", "--psr", type=str, help="Pulsar name", required=True)
 subparser_stack.add_argument("-o", "--output", type=str, help="Output template file name", default="paas.std")
 subparser_stack.add_argument("-r", "--rcvr", type=str, help="Receiver name. Use all observations if not specified.", default=None)
+subparser_stack.add_argument("-i", "--interactive", action="store_true", help="Fit template interactively using PSRCHIVE's paas -i (if --center is specified, the centering will be applied after interactive fitting)")
 subparser_stack.add_argument("--debug", action="store_true", help="Enable debug mode", default=False)
 subparser_stack.add_argument("--center", action="store_true", help="Center the template profile", default=False)
 
@@ -47,6 +66,7 @@ subparser_stackfile = subparsers.add_parser(
 subparser_stackfile.add_argument("-p", "--psr", type=str, help="Pulsar name (use the pulsar's dealiasing stackfile if specified)", required=False)
 subparser_stackfile.add_argument("-f", "--stackfile", type=str, help="Path to the stackfile", required=False)
 subparser_stackfile.add_argument("-o", "--output", type=str, help="Output template file name", default="paas.std")
+subparser_stackfile.add_argument("-i", "--interactive", action="store_true", help="Fit template interactively using PSRCHIVE's paas -i (if --center is specified, the centering will be applied after interactive fitting)")
 subparser_stackfile.add_argument("--center", action="store_true", help="Center the template profile", default=False)
 
 # Subparser - center
@@ -100,7 +120,11 @@ if args.action == "stack":
 
     # Save template
     logger.debug("Writing template...")
-    stpl.to_archive(args.output, psr=args.psr, dm=dm, center=args.center)
+    stpl.to_archive(args.output, psr=args.psr, dm=dm, center=args.center and not args.interactive)
+
+    # Run interactive fitting if requested
+    if args.interactive:
+        run_paas(args.output, args.output, args.center, logger)
 
     logger.success(f"Template saved to {args.output}")
 
@@ -130,12 +154,16 @@ elif args.action == "stackfile":
     template = get_template_from_stacked_data(stacked_data)
 
     # Center
-    if args.center:
+    if args.center and not args.interactive:
         template.center()
 
     # Save template
     template.to_archive(args.output, overwrite=True)
     logger.success(f"Template saved to {args.output}")
+
+    # Run interactive fitting if requested
+    if args.interactive:
+        run_paas(args.output, args.output, args.center, logger)
 
 elif args.action == "center":
     logger.info(f"Centering template {args.template}")
