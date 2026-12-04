@@ -43,6 +43,7 @@ if __name__ == "__main__":
         "masterdb": "Run master database utilities.",
         "add": "Add new timing sources through an interactive CLI.",
         "update": "Update the initial parfile and/or template of a timing source.",
+        "merge": "Merge a timing model (e.g., dealiased solution) and rerun timing from where it was fitted.",
         "config": "Show or edit the configuration file.", 
         "info": "Show information about timing sources.",
         "misc": "Run user-defined miscellaneous scripts."

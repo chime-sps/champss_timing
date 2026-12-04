@@ -34,7 +34,13 @@ class utils:
         return md5(str(random.random()).encode()).hexdigest()[0:6]
 
     @staticmethod
-    def get_md5sum(filename):
+    def get_md5sum(filename, raise_if_not_exist=True):
+        if not os.path.isfile(filename):
+            if raise_if_not_exist:
+                raise FileNotFoundError(f"File not found: {filename}")
+            else:
+                return None
+        
         return md5(open(filename, 'rb').read()).hexdigest()
     
     @staticmethod
@@ -301,3 +307,17 @@ class utils:
         if isinstance(o, (list, tuple, set)):
             return [utils.numpy_to_native(v) for v in o]
         return o
+
+    @staticmethod
+    def get_text_diff(a, b, fromfile, tofile):
+        import difflib
+
+        return list(
+            difflib.unified_diff(
+                a.splitlines(), 
+                b.splitlines(), 
+                fromfile=fromfile, 
+                tofile=tofile, 
+                lineterm=""
+            )
+        )

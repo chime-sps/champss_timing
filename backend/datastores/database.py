@@ -184,6 +184,19 @@ class database:
         
         self.conn.commit()
 
+    def remove_the_latest_timing_info(self, n=1, show_warning=True):
+        if show_warning:
+            self.logger.warning(f"!!!Removing the latest {n} timing_info entries")
+            input("Press Enter to continue...")
+
+        mjds = sorted([max(info["obs_mjds"]) for info in self.get_all_timing_info()], reverse=True)
+        if len(mjds) > n:
+            self.logger.debug(f"Removing the latest timing info (MJD {mjds[0]}) so that it will be rerun", layer=1)
+            self.remove_timing_info(mjds[n], show_warning=False)
+        elif len(mjds) <= n:
+            self.logger.debug("Removing all timing info so that timing will be rerun from scratch", layer=1)
+            self.truncate_timing_info(show_warning=False)
+
     def insert_toa(self, filename, freq, toa, toa_err, telescope, raw_tim, notes, timestamp="auto", commit=True):
         notes = json.dumps(notes)
         
@@ -218,7 +231,7 @@ class database:
         return self.cur.fetchone()[0]
     
     def get_toa_by_mjd(self, mjd_start, mjd_end):
-        self.cur.execute(f"SELECT * FROM toas ORDER BY timestamp WHERE toa > {mjd_start} AND toa < {mjd_end}")
+        self.cur.execute("SELECT * FROM toas WHERE toa > ? AND toa < ? ORDER BY timestamp", (mjd_start, mjd_end))
         toas_raw = self.cur.fetchall()
 
         toas = []

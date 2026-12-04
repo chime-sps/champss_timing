@@ -19,7 +19,7 @@ logger = logger()
 # Parse arg
 parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. If neither --par nor --template is given, the template (paas.std) and initial parfile (parfile_bak/initial_parfile.bak) changed in place are used, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile.")
 parser.add_argument("--psr", type=str, required=True, help="Pulsar name.")
-parser.add_argument("--par", type=str, default=None, help="New initial parfile.")
+parser.add_argument("--parfile", type=str, default=None, help="New initial parfile.")
 parser.add_argument("--template", type=str, default=None, help="New pulse template.")
 parser.add_argument("--keep-parfile", action="store_true", default=False, help="Only replace the initial parfile, and keep the current timing model (pulsar.par).")
 parser.add_argument("--allow-missing", action="store_true", default=False, help="Proceed even if some archives in master db do not exist on disk (their TOAs will be lost).")
@@ -29,16 +29,19 @@ parser.add_argument("--skip-dealiasing", action="store_true", default=False, hel
 parser.add_argument("--confirm", action="store_true", help="Confirm without asking.")
 args = parser.parse_args()
 
-if args.keep_parfile and args.par is None:
-    parser.error("--keep-parfile can only be used with --par")
+if args.keep_parfile and args.parfile is None:
+    parser.error("--keep-parfile can only be used with --parfile")
 
 # Check inputs before touching anything
 try:
     updater = CLITimingSourceUpdater(
-        TIMING_SOURCES_PATH, args.psr, TMG_MASTER_DB_PATH, cli_config.config["backends"], 
-        parfile=args.par, 
-        template=args.template, 
-        keep_parfile=args.keep_parfile, 
+        args.parfile, 
+        args.template, 
+        args.keep_parfile, 
+        TIMING_SOURCES_PATH, 
+        args.psr, 
+        TMG_MASTER_DB_PATH, 
+        cli_config.config["backends"], 
         allow_missing=args.allow_missing, 
         ncpus=args.ncpus, 
         run_checkers=not args.skip_checkers, 

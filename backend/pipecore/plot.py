@@ -91,7 +91,7 @@ class plot:
             "rcvr_labels": [], 
             "fitting_failure_remarks": [],
             "clustering_fitting_remarks": [],
-            "timing_source_update_remarks": [],
+            "timing_source_update_remarks": [], # (mjd, label)
         }
 
         # last_mjd = 0
@@ -149,7 +149,10 @@ class plot:
                 plot_data["clustering_fitting_remarks"].append(np.max(this_timing["obs_mjds"]))
 
             if "TIMING_SOURCE_UPDATED" in this_timing["notes"]["remark"]:
-                plot_data["timing_source_update_remarks"].append(np.max(this_timing["obs_mjds"]))
+                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Source Updated"))
+
+            if "TIMING_MODEL_MERGED" in this_timing["notes"]["remark"]:
+                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Model Merged"))
 
         # get files and metadata
         profiles_mjd_idxed = {}
@@ -420,9 +423,9 @@ class plot:
         for this_bad_file_mjd in plot_data["bad_files_mjds"]:
             axs_resids.fill_between([this_bad_file_mjd-0.5, this_bad_file_mjd+0.5], lim_0, lim_1, color="mistyrose", label="Data Quality Issue")
         ## show timing source updates
-        for this_mjd in plot_data["timing_source_update_remarks"]:
+        for this_mjd, this_label in plot_data["timing_source_update_remarks"]:
             axs_resids.axvline(x=this_mjd, color="g", linestyle="-.", alpha=0.7, lw=0.8)
-            axs_resids.annotate("Timing Source Updated", xy=(this_mjd, lim_0), xytext=(1.5, 1.5), textcoords="offset points", rotation=90, verticalalignment="bottom", horizontalalignment="left", color="g", alpha=0.7, fontsize=6)
+            axs_resids.annotate(this_label, xy=(this_mjd, lim_0), xytext=(1.5, 1.5), textcoords="offset points", rotation=90, verticalalignment="bottom", horizontalalignment="left", color="g", alpha=0.7, fontsize=6)
         ## scientific notation for y-axis
         axs_resids.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
         ## set xlim to the range of mjds
@@ -459,9 +462,9 @@ class plot:
         for this_mjd in plot_data["fitting_failure_remarks"]:
             axs_chi2r.axvline(x=this_mjd, color="r", linestyle="--", alpha=0.5, lw=0.5)
             axs_chi2r.annotate("Fitting Failure", xy=(this_mjd, lim_0), xytext=(1.5, 1.5), textcoords="offset points", rotation=90, verticalalignment="bottom", horizontalalignment="left", color="r", alpha=0.5, fontsize=6)
-        for this_mjd in plot_data["timing_source_update_remarks"]:
+        for this_mjd, this_label in plot_data["timing_source_update_remarks"]:
             axs_chi2r.axvline(x=this_mjd, color="g", linestyle="-.", alpha=0.7, lw=0.8)
-            axs_chi2r.annotate("Timing Source Updated", xy=(this_mjd, lim_0), xytext=(1.5, 1.5), textcoords="offset points", rotation=90, verticalalignment="bottom", horizontalalignment="left", color="g", alpha=0.7, fontsize=6)
+            axs_chi2r.annotate(this_label, xy=(this_mjd, lim_0), xytext=(1.5, 1.5), textcoords="offset points", rotation=90, verticalalignment="bottom", horizontalalignment="left", color="g", alpha=0.7, fontsize=6)
         ## set xlim to the range of mjds
         axs_chi2r.set_xlim(resid_xlim[0], resid_xlim[1])
         # self.__legend_without_duplicate_labels(axs_chi2r)

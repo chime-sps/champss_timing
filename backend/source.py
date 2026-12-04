@@ -5,7 +5,44 @@ import time
 from datetime import datetime
 import shutil
 from backend.utils.utils import utils
+from backend.utils.logger import logger
 import zipfile
+from pint.models import get_model
+from backend.pipecore.config import load_template
+from backend.datastores.database import database
+from .datastores.archive_cache import archive_cache
+
+def is_parfile_valid(parfile):
+    """Check if a parfile is valid."""
+
+    # Check if parfile exists
+    if not os.path.isfile(parfile):
+        return False
+
+    # Check if parfile has name
+    if not utils.parfile_has_name(parfile):
+        return False
+
+    # Check if parfile is readble with PINT
+    try:
+        get_model(parfile)
+    except Exception:
+        return False
+    
+    return True
+
+def is_template_valid(template):
+    """Check if a template is valid."""
+
+    # Check if template exists
+    if not os.path.isfile(template):
+        return False
+
+    # Check if template can be loaded
+    try:
+        return True, load_template(template)
+    except Exception:
+        return False, None
 
 @dataclass
 class TimingSourcePaths:
@@ -34,6 +71,15 @@ class TimingSourcePaths:
                 raise ValueError(f"Field {field.name} is not set")
             if field.name in self.required and not os.path.exists(value):
                 raise ValueError(f"Field {field.name} path does not exist: {value}")
+
+        # Check if parfile is valid
+        if not is_parfile_valid(self.parfile):
+            raise ValueError(f"Invalid parfile: {self.parfile}")
+
+        # Check if template is valid
+        valid, _ = is_template_valid(self.template)
+        if not valid:
+            raise ValueError(f"Invalid template: {self.template}")
 
 @dataclass
 class TimingData:
@@ -318,6 +364,12 @@ class TimingSource:
             value=jump_val,
             error=jump_err
         )
+
+    def database(self, readonly=False, logger=logger()):
+        return database(self.paths.db, readonly=readonly, logger=logger)
+    
+    def archive_cache(self, db_hdl=None, logger=logger()):
+        return archive_cache(self.psrdir, db_hdl=db_hdl, logger=logger)
 
     def data_dict(self):
         """Observations in the format used by the pipeline: {mjd: [{"path", "label", "rcvr", "mjd"}, ...]} (sorted by mjd)"""

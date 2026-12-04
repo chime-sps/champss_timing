@@ -19,7 +19,7 @@ from .utils.logger import logger
 from .utils.utils import utils
 
 class TimingPipeline:
-    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, logger=logger()):
+    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, update_remark="TIMING_SOURCE_UPDATED", logger=logger()):
         """
         CHAMPSS timing pipeline
 
@@ -36,7 +36,9 @@ class TimingPipeline:
         workspace_cleanup : bool
             Clean up workspace after timing
         update_notes : dict
-            Notes of a timing source update, attached to the next timing info (with TIMING_SOURCE_UPDATED remark)
+            Notes of a timing source update, attached to the next timing info (with update_remark)
+        update_remark : str
+            Remark attached to the next timing info together with update_notes (e.g., TIMING_SOURCE_UPDATED, TIMING_MODEL_MERGED)
         logger : logger
             Logger object for logging
 
@@ -70,6 +72,7 @@ class TimingPipeline:
         self.workspace_cleanup = workspace_cleanup
         self.timing_mode = timing_mode
         self.update_notes = update_notes
+        self.update_remark = update_remark
 
         # If slurm is used, set workspace to $SLURM_TMPDIR
         if "SLURM_TMPDIR" in os.environ:
@@ -88,8 +91,8 @@ class TimingPipeline:
                     os.makedirs(self.tempfolder, exist_ok=True)
 
         # Objects
-        self.db_hdl = database(self.source.paths.db, logger=self.logger)
-        self.archive_cache = archive_cache(self.source.psrdir, db_hdl=self.db_hdl, logger=self.logger.copy())
+        self.db_hdl = self.source.database(logger=self.logger)
+        self.archive_cache = self.source.archive_cache(db_hdl=self.db_hdl, logger=self.logger.copy())
 
         # Timing config
         self.timing_config = {}
@@ -572,9 +575,9 @@ class TimingPipeline:
             "remark": list(pint_f_remarks)
         }
 
-        # Attach update notes to the first timing info after a timing source update
+        # Attach update notes to the first timing info after a timing source update (or a timing model merge)
         if self.update_notes is not None:
-            notes["remark"].append("TIMING_SOURCE_UPDATED")
+            notes["remark"].append(self.update_remark)
             notes["update"] = self.update_notes
             self.update_notes = None
 
