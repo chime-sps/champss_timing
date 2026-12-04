@@ -1,12 +1,9 @@
 import os
 import time
 import shutil
-from pint.models import get_model
 
 from backend.source import is_parfile_valid
 from backend.pipeline import TimingPipeline
-from backend.datastores.database import database
-from backend.pipecore.config import load_parfile
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
@@ -22,7 +19,6 @@ class TimingModelMerger:
         - timing_source: TimingSource to merge the timing model into.
         - parfile: Timing model to merge.
         - from_mjd: Remove the timing info on or after this MJD (if None, use the latest timing info before the last one).
-        - use_finish: Use FINISH in the parfile as from_mjd if from_mjd is not given.
         - merge_source: Description of where the timing model is from (saved in the notes of the timing info, default: parfile path).
         - ncpus: Number of CPUs to use for rerunning the timing.
         - run_checkers: Whether to run timing checkers after merging.

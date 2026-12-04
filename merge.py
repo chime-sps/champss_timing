@@ -21,7 +21,7 @@ logger = logger()
 parser = argparse.ArgumentParser(description="Merge a timing model into a timing source: replace the current timing model (pulsar.par) and rerun timing from where it was fitted. TOAs are not changed (use the update tool to change the initial parfile or template, which reprocesses all archives).")
 parser.add_argument("--psr", type=str, required=True, help="Pulsar name.")
 source_group = parser.add_mutually_exclusive_group(required=True)
-source_group.add_argument("--dealiased", action="store_true", default=False, help="Merge the dealiased solution (<psrdir>/dealiasing/dealiased.par). Timing is rerun from FINISH in the parfile unless --from-mjd is given.")
+source_group.add_argument("--dealiased", action="store_true", default=False, help="Merge the dealiased solution (<psrdir>/dealiasing/dealiased.par). Timing is rerun from FINISH in the parfile (overrides --from-mjd; --from-mjd is used only if FINISH is not found).")
 source_group.add_argument("--parfile", type=str, default=None, help="Merge a given parfile. Timing is rerun from --from-mjd if given, otherwise only the latest timing is rerun.")
 parser.add_argument("--from-mjd", type=float, default=None, help="Rerun timing from this MJD (i.e., remove the timing info on or after this day).")
 parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use.")
@@ -41,7 +41,10 @@ else:
 # Check inputs before touching anything
 try:
     merger = CLITimingModelMerger(
-        TIMING_SOURCES_PATH, args.psr, TMG_MASTER_DB_PATH, cli_config.config["backends"],
+        sourcedir=TIMING_SOURCES_PATH, 
+        psr=args.psr, 
+        master_db_path=TMG_MASTER_DB_PATH, 
+        backends=cli_config.config["backends"],
         parfile=parfile,
         from_mjd=args.from_mjd,
         use_finish=args.dealiased,

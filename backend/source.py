@@ -36,7 +36,7 @@ def is_template_valid(template):
 
     # Check if template exists
     if not os.path.isfile(template):
-        return False
+        return False, None
 
     # Check if template can be loaded
     try:

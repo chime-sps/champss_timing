@@ -189,7 +189,7 @@ class TimingSourceUpdater:
             db.truncate_archive_info(show_warning=False)
 
             # Remove the latest timing info so that it will be rerun
-            db.remove_the_latest_timing_info(n=1)
+            db.remove_the_latest_timing_info(n=1, show_warning=False)
 
             # Check if we are timing from scratch
             if len(db.get_all_timing_info()) == 0:

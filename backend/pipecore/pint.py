@@ -387,7 +387,7 @@ class pint_handler():
         try:
             self_current.filter()
             self_current.fit(fitter="ls", clustering_fitter=False)
-        except:
+        except Exception:
             self.logger.warning("Failed to fit for TOAs with current model. ")
             return False, 1.0
 
@@ -398,7 +398,7 @@ class pint_handler():
         try:
             self_additional.filter()
             self_additional.fit(fitter="ls", clustering_fitter=False)
-        except:
+        except Exception:
             self.logger.warning("F-test failed. ")
             return False, 1.0
 
