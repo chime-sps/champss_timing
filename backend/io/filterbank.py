@@ -68,11 +68,3 @@ class FilterbankReader:
         del header_info["chan_freqs"]
 
         return header_info
-    
-# fu = filterbank_utils("/Users/wenky/Downloads/S00314_1.fil")
-# print(fu.get_obs_duration_in_days())
-# print(fu.get_data(0))
-# print(fu.get_snr(0))
-# print(fu.get_mjd())
-# print(fu.get_header())
-# print(fu.get_metadata())

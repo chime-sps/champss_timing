@@ -270,9 +270,10 @@ class DealiasedTimingSolution:
         plt.tight_layout()
         if savefig is not None:
             plt.savefig(savefig)
+            plt.close()
             self.logger.success(f"Dealiasing plot saved to {savefig}")
-
-        plt.show()
+        else:
+            plt.show()
 
 class AliasingFinderResultsByShifts:
     def __init__(self, stacked_data, trials, subint_powers, template, logger):
@@ -635,6 +636,7 @@ class AliasingFinderResultsByShifts:
 
         if savefig is not None:
             plt.savefig(savefig)
+            plt.close(fig)
         else:
             plt.show()
 
@@ -719,7 +721,9 @@ class AliasingFinderResultsBySNR:
         plt.legend()
         if savefig:
             plt.savefig(savefig)
-        plt.show()
+            plt.close()
+        else:
+            plt.show()
 
 class AliasingFinderMeasuredShifts:
     def __init__(self, measured_shifts):

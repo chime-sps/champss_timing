@@ -72,6 +72,3 @@ class dspsr_shutils:
         # Remove temp parfile
         if os.path.exists(f"{parfile}.fil2ar.tmp"):
             os.remove(f"{parfile}.fil2ar.tmp")
-
-# du = dspsr_shutils(n_pools=8)
-# du.fil2ar("/home/wenkexia/wenkexia/testfiles_fil/test.fil", "/home/wenkexia/wenkexia/testfiles_fil/test.fil", "/home/wenkexia/wenkexia/testfiles_fil/pulsar.par")

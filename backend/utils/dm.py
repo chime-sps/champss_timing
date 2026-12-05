@@ -376,6 +376,7 @@ class DMOptimizerResults:
         fig.tight_layout()
         if savefig is not None:
             fig.savefig(savefig)
+            plt.close(fig)
 
 class DMOptimizerStep:
     def __init__(self, dm, n_bootstrap):

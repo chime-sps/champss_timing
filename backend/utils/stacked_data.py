@@ -740,7 +740,9 @@ class StackedData:
 
         if savefig:
             plt.savefig(savefig)
-        plt.show()
+            plt.close()
+        else:
+            plt.show()
 
     def copy(self):
         return copy.deepcopy(self)

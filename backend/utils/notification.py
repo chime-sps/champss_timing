@@ -121,8 +121,3 @@ class notification:
             self.sh.send("```\n" + code + "\n```")
         else:
             self.sh.send(message=f"```\n{code}\n```" + "\nPSR ID: #" + psr_id)
-
-# sh = slack_handler()
-# sh.send("Hello, World!")
-# sh.send(image="/Users/wenky/Downloads/champss_diagnostic.jpg")
-# sh.send(file="/Users/wenky/Downloads/champss_diagnostic.pdf")

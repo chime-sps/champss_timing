@@ -713,24 +713,3 @@ class database:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
         return False
-    
-# test_db = "/Users/wenky/Downloads/timing.db"
-# with database(test_db) as db:
-#     db.insert_timing_info(["file1", "file2", "file3"], [1, 2, 3, 4], "JUMP", [1, 2, 3, 4], 1.0, 1.0, {}, {})
-#     print(db.get_last_timing_info())
-#     print(db.get_all_timing_info())
-# with database(test_db) as db:
-#     db.insert_config({"key1": "value1", "key2": {"subkey1": "subvalue1", "subkey2": "subvalue2"}})
-#     print(db.get_all_config())
-# with database(test_db) as db:
-#     filename = f"test.tim{utils.get_rand_string()}"
-#     db.insert_toa(filename, 1234, 1234.1, 1234, "chime", "test", {})
-#     print(db.get_last_toa())
-#     print(db.get_all_toas())
-#     print(db.get_toa_by_filename(filename))
-#     print(db.check_toa_exists(filename))
-
-#     db.insert_archive_info(filename, [1, 2, 3, 4], 1.0, {})
-#     print(db.get_last_archive_info())
-#     print(db.get_all_archive_info())
-#     print(db.get_archive_info_by_filename(filename))
