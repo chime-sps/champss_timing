@@ -119,7 +119,7 @@ class TimingSources(Mapping):
         """Add the observations of a timing source from the master database."""
 
         # Get filenames of the observations for the timing source from the master database
-        filenames, _ = tm_hdl.get_timing_data_config(
+        filenames, _ = tm_hdl.get_timing_data(
             source.psr,
             backends=list(self.backends.keys()),
             labels={bknd: self.backends[bknd]["label"] for bknd in self.backends}

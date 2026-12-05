@@ -480,7 +480,7 @@ class tmg_master:
         self.cur.execute("SELECT COUNT(*) FROM raw_data WHERE psr_id = ? AND mjd >= ? AND mjd <= ?", (psr_id, mjd_range[0], mjd_range[1]))
         return self.cur.fetchone()[0]
 
-    def get_timing_data_config(self, psr, backends=[], labels={}, mjd_range=None):
+    def get_timing_data(self, psr, backends=[], labels={}, mjd_range=None):
         def get_mjd_idx(d):
             return round(d["mjd"], 1)
 
