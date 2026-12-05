@@ -1,16 +1,15 @@
 import os
-from dataclasses import dataclass, fields, asdict
-from backend.utils.logger import logger
+import shutil
+import zipfile
 import time
 from datetime import datetime
-import shutil
+from dataclasses import dataclass, fields, asdict
+
 from backend.utils.utils import utils
 from backend.utils.logger import logger
-import zipfile
-from pint.models import get_model
 from backend.pipecore.config import load_template
 from backend.datastores.database import database
-from .datastores.archive_cache import archive_cache
+from backend.datastores.archive_cache import archive_cache
 
 def is_parfile_valid(parfile):
     """Check if a parfile is valid."""
@@ -23,7 +22,8 @@ def is_parfile_valid(parfile):
     if not utils.parfile_has_name(parfile):
         return False
 
-    # Check if parfile is readble with PINT
+    # Check if parfile is readble with PINT (imported here since PINT is slow to import)
+    from pint.models import get_model
     try:
         get_model(parfile)
     except Exception:
@@ -55,11 +55,20 @@ class TimingSourcePaths:
     parfile_bakdir: str
     parfile_initial: str
     archive_cache: str
+    backup: str
     diagnostic_plot: str
+    realtime_diagnostic_plot: str
+    checker_results: str
     log: str
+    dealiasing: str
+    dealiasing_initial_parfile: str
+    dealiased_parfile: str
+    dealiasing_stacked_data: str
+    dealiasing_aliasing_plot: str
+    dealiasing_dmo_plot: str
 
     # Paths that must exist for timing for validation
-    required = ["parfile", "template"]
+    required = ("parfile", "template")
 
     def to_dict(self):
         return asdict(self)
@@ -287,11 +296,12 @@ class TimingSourceSnapshots:
         return snapshots
 
 class TimingSource:
-    def __init__(self, sourcedir, psr, logger=logger()):
-        self.sourcedir = sourcedir
-        self.psr = psr.rstrip("/") # this could happen from a tab completion
-        self.psrdir = f"{self.sourcedir}/{self.psr}"
+    def __init__(self, psrdir, logger=logger()):
+        self.psrdir = psrdir
         self.logger = logger
+
+        # Get pulsar name from the directory path
+        self.psr = os.path.basename(psrdir.rstrip("/"))
 
         # Check if psrdir exists
         if not os.path.isdir(self.psrdir):
@@ -306,14 +316,23 @@ class TimingSource:
             parfile_bakdir=f"{self.psrdir}/parfile_bak",
             parfile_initial=f"{self.psrdir}/parfile_bak/initial_parfile.bak",
             archive_cache=f"{self.psrdir}/__champss_archive_cache__",
+            backup=f"{self.psrdir}/backup",
             diagnostic_plot=f"{self.psrdir}/champss_diagnostic.pdf",
-            log=f"{self.psrdir}/champss_timing.log"
+            realtime_diagnostic_plot=f"{self.psrdir}/realtime_diagnostics.pdf",
+            checker_results=f"{self.psrdir}/checker_results.pkl",
+            log=f"{self.psrdir}/champss_timing.log",
+            dealiasing=f"{self.psrdir}/dealiasing",
+            dealiasing_initial_parfile=f"{self.psrdir}/dealiasing/initial.par",
+            dealiased_parfile=f"{self.psrdir}/dealiasing/dealiased.par",
+            dealiasing_stacked_data=f"{self.psrdir}/dealiasing/stacked_data.npz",
+            dealiasing_aliasing_plot=f"{self.psrdir}/dealiasing/aliasing.pdf",
+            dealiasing_dmo_plot=f"{self.psrdir}/dealiasing/dmo.pdf"
         )
 
         # Setup snapshots
         self.backups = TimingSourceSnapshots(
             psrdir=self.psrdir,
-            path_backup=f"{self.psrdir}/backup",
+            path_backup=self.paths.backup,
             files=[self.paths.db, self.paths.parfile, self.paths.template, self.paths.parfile_initial],
             cache_dir=self.paths.archive_cache,
             logger=self.logger
@@ -365,21 +384,65 @@ class TimingSource:
             error=jump_err
         )
 
-    def database(self, readonly=False, logger=logger()):
+    def database(self, readonly=False, logger=None):
+        """
+        Get a handle to the database of the timing source (per pulsar).
+
+        Parameters:
+        - readonly: If True, open the database in read-only mode.
+        - logger: Logger to use for database operations.
+
+        Returns:
+        - Database handle to the timing source database.
+        """
+
+        if logger is None:
+            logger = self.logger
         return database(self.paths.db, readonly=readonly, logger=logger)
     
-    def archive_cache(self, db_hdl=None, logger=logger()):
+    def archive_cache(self, db_hdl=None, logger=None):
+        """
+        Get a handle to the archive cache for the pulsar directory.
+
+        Parameters:
+        - db_hdl: Database handle to use for the archive cache.
+        - logger: Logger to use for archive cache operations.
+
+        Returns:
+        - Archive cache handle.
+        """
+
+        if logger is None:
+            logger = self.logger
         return archive_cache(self.psrdir, db_hdl=db_hdl, logger=logger)
 
     def data_dict(self):
         """Observations in the format used by the pipeline: {mjd: [{"path", "label", "rcvr", "mjd"}, ...]} (sorted by mjd)"""
         return {mjd: [asdict(obs) for obs in self.data[mjd]] for mjd in sorted(self.data)}
 
+    def count_obs(self):
+        """Number of observations per receiver (and in total): {"total": n, rcvr: n, ...}"""
+
+        counts = {"total": 0}
+        for obs_list in self.data.values():
+            for obs in obs_list:
+                counts[obs.rcvr] = counts.get(obs.rcvr, 0) + 1
+                counts["total"] += 1
+
+        return counts
+
     def jumps_dict(self):
         """Jumps in the format used by the pipeline: {rcvr: [value, error]}"""
         return {rcvr: [jump.value, jump.error] for rcvr, jump in self.jumps.items()}
 
     def validate(self):
+        """
+        Validate the timing sources data and paths.
+
+        Raises:
+        - ValueError: If any observation or path is invalid.
+        """
+        
         for mjd in self.data:
             for observation in self.data[mjd]:
                 observation.validate()

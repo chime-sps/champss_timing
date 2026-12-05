@@ -3,6 +3,14 @@ import json
 
 class CLIConfig:
     def __init__(self, config_file='.champss_timing.config', load_error=True):
+        """
+        Initialize the CLI config.
+
+        Parameters:
+        - config_file: Path to the config file (default: '.champss_timing.config').
+        - load_error: If True, raise an error when loading the config fails.
+        """
+
         # Initialize default config
         self.config = {
             "version": 2,  # Version of the config
