@@ -1,9 +1,8 @@
 import os
-import json
+import time
 import shutil
 import traceback
 import astropy.units as u
-import numpy as np
 
 from .pipecore.timing import timing
 from .pipecore.preprocessing import preprocessing
@@ -17,8 +16,35 @@ from .datastores.archive_cache import archive_cache
 from .utils.logger import logger
 from .utils.utils import utils
 
+def generate_update_notes(kind, backup, timing_model_md5, template_md5, details=None):
+    """
+    Make the notes of a timing source update (e.g., update, merge), attached to the next timing info by TimingPipeline(update_notes=...).
+
+    Parameters:
+    - kind: Kind of the update (e.g., "update", "merge").
+    - backup: Path to the snapshot taken before the update.
+    - timing_model_md5: (old_md5, new_md5) of the timing model (pulsar.par) before and after the update.
+    - template_md5: (old_md5, new_md5) of the template before and after the update.
+    - details: Notes specific to the kind of update.
+
+    Returns:
+    - Update notes (dict).
+    """
+
+    def md5_change(old_md5, new_md5):
+        return {"updated": old_md5 != new_md5, "old_md5": old_md5, "new_md5": new_md5}
+
+    return {
+        "kind": kind,
+        "timestamp": time.time(),
+        "backup": backup,
+        "timing_model": md5_change(*timing_model_md5),
+        "template": md5_change(*template_md5),
+        "details": {} if details is None else details
+    }
+
 class TimingPipeline:
-    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, workspace_root="./__champss_timing__workspace", update_notes=None, update_remark="TIMING_SOURCE_UPDATED", logger=logger()):
+    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, workspace_root="./__champss_timing__workspace", update_notes=None, update_remark=None, logger=logger()):
         """
         CHAMPSS timing pipeline
 
@@ -392,6 +418,30 @@ class TimingPipeline:
                 self.logger.error(f"No enough data to fit. ")
                 return {"status": "error"} 
 
+            # Check if the parfile in place (pulsar.par) was changed since the last timing (e.g., replaced by `merge --force` or edited manually)
+            parfile_written_md5 = last_timing_info["notes"].get("written_parfile_md5") # not recorded by earlier versions
+            parfile_in_place_md5 = utils.get_md5sum(self.source.paths.parfile)
+            if parfile_written_md5 is not None and parfile_in_place_md5 != parfile_written_md5:
+                if self.update_notes is None: # i.e., if the update is not expected (update and merge pass their own update notes)
+                    self.logger.warning("The parfile in place is different from the parfile written by the last timing.")
+                    self.logger.warning("This update or merge is not described in the update notes. Assuming this is a force merge.")
+
+                    # Set flag and payload for force update
+                    template_md5 = utils.get_md5sum(self.source.paths.template)
+                    self.update_remark = "TIMING_MODEL_FORCE_MERGED"
+                    self.update_notes = generate_update_notes(
+                        kind="merge_forced",
+                        backup=None, # no backup is taken for a force merge
+                        timing_model_md5=(parfile_written_md5, parfile_in_place_md5),
+                        template_md5=(template_md5, template_md5), # the template is not changed by a merge
+                        details={
+                            "source": self.source.paths.parfile,
+                            "from_mjd": max(mjds),
+                            "n_removed_timing_info": 0
+                        }
+                    )
+
+
         # Select the archives to process
         ar_list = self.select_archives(archives)
 
@@ -484,7 +534,7 @@ class TimingPipeline:
                 
                 # Insert timing info
                 self.logger.debug(f"Saving timing info to database")
-                self.commit_timing_info(ar_list_filtered, mjds, tim.pint)
+                self.commit_timing_info(ar_list_filtered, mjds, tim.pint, tim.par_output)
 
                 # Write new timing model (every fitted timing model is recorded in the timing info in database)
                 self.logger.debug(f" Writing new timing model > {self.source.paths.parfile}")
@@ -561,7 +611,7 @@ class TimingPipeline:
         write_parfile(initial_parfile["text"], self.parfile_initial_tmp)
         return self.parfile_initial_tmp
 
-    def commit_timing_info(self, ar_list_filtered, mjds, pint):
+    def commit_timing_info(self, ar_list_filtered, mjds, pint, parfile_output):
         """
         Insert timing information into the database.
 
@@ -573,6 +623,8 @@ class TimingPipeline:
             Array of Modified Julian Dates corresponding to the TOAs.
         pint : object
             PINT timing object containing the fit results and residuals.
+        parfile_output : str
+            Path to the output parfile that will be written to pulsar.par (its md5 is recorded to detect changes to pulsar.par before the next timing).
         """
 
         # Get PINT objects
@@ -627,7 +679,8 @@ class TimingPipeline:
             "bad_toa_mjds": bad_toa_mjds_list,
             "bad_toa_residuals": {"val": bad_residuals_list, "err": bad_residuals_err_list},
             "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
-            "remark": list(pint_f_remarks)
+            "remark": list(pint_f_remarks),
+            "written_parfile_md5": utils.get_md5sum(parfile_output) 
         }
 
         # Attach update notes to the first timing info after a timing source update (or a timing model merge)

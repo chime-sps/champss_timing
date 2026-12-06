@@ -1,4 +1,5 @@
 import os
+import shutil
 
 from backend.merger import TimingModelMerger
 from backend.utils.utils import utils
@@ -18,6 +19,20 @@ def get_finish(parfile):
                 return float(parts[1])
 
     return None
+
+class CLITimingModelForceMerger:
+    def __init__(self, source, parfile, logger=logger()):
+        self.source = source
+        self.parfile = parfile
+        self.logger = logger
+
+    def merge(self):
+        if not os.path.isfile(self.parfile):
+            raise FileNotFoundError(f"Parfile '{self.parfile}' does not exist.")
+
+        # Force merge by copying the new parfile over the existing one
+        shutil.copy(self.parfile, self.source.paths.parfile)
+        self.logger.info(f"Timing model force merged from '{self.parfile}' into '{self.source.paths.parfile}'.")
 
 class CLITimingModelMerger(TimingModelMerger):
     def __init__(self, source, parfile, from_mjd, use_finish, logger=logger(), **kwargs):

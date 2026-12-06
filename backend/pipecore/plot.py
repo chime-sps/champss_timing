@@ -154,6 +154,9 @@ class plot:
             if "TIMING_MODEL_MERGED" in this_timing["notes"]["remark"]:
                 plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Model Merged"))
 
+            if "TIMING_MODEL_FORCE_MERGED" in this_timing["notes"]["remark"]:
+                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Model Force Merged"))
+
         # get files and metadata
         profiles_mjd_idxed = {}
         for ar_id in self.timing_info[-1]["files"]:

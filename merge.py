@@ -4,7 +4,7 @@ import argparse
 import traceback
 
 from cli.source import TimingSources
-from cli.merge import CLITimingModelMerger
+from cli.merge import CLITimingModelMerger, CLITimingModelForceMerger
 from backend.utils.logger import logger
 
 N_RETIMED_WARNING = 30 # warn if more than this number of observations will be retimed
@@ -25,6 +25,7 @@ parser.add_argument("--from-mjd", type=float, default=None, help="Rerun timing f
 parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use.")
 parser.add_argument("--skip-checkers", action="store_true", default=False, help="Skip running checkers after timing.")
 parser.add_argument("--skip-dealiasing", action="store_true", default=False, help="Skip running dealiasing pipeline after timing.")
+parser.add_argument("--force", action="store_true", help="Only replace the timing model (pulsar.par) without sanity checks, a backup or rerunning timing (equivalent to replacing pulsar.par by a new parfile manually).")
 parser.add_argument("--confirm", action="store_true", help="Confirm without asking.")
 args = parser.parse_args()
 
@@ -56,6 +57,36 @@ try:
 except Exception as e:
     logger.error(f"Invalid input: {e}")
     sys.exit(1)
+
+# Force merge: only replace pulsar.par
+if args.force:
+    # Sanity check the input
+    if args.from_mjd is not None:
+        logger.error("Invalid input: --from-mjd cannot be used with --force (timing is not rerun).")
+        sys.exit(1)
+    
+    # Overwrite the merger with the force merger
+    merger = CLITimingModelForceMerger(
+        source=source,
+        parfile=parfile,
+        logger=logger.copy()
+    )
+
+    # Print information about the force merge
+    print(f"Force merging timing model into: {args.psr}")
+    print(f"Timing model: {parfile} -> {source.paths.parfile}")
+    print("No backup is taken and timing is not rerun. The next pipeline run continues timing from this timing model.")
+    if not args.confirm and input("Continue? (y/n): ") != "y":
+        print("Merge cancelled by user.")
+        exit()
+
+    try:
+        merger.merge()
+    except Exception as e:
+        logger.error(f"Force merge failed: {e}")
+        sys.exit(1)
+
+    sys.exit(0)
 
 # Show information
 print(f"Merging timing model into: {args.psr}")

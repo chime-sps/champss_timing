@@ -1,8 +1,7 @@
 import os
-import time
 import shutil
 
-from backend.pipeline import TimingPipeline
+from backend.pipeline import TimingPipeline, generate_update_notes
 from backend.datastores.database import database
 from backend.source import is_parfile_valid, is_template_valid
 
@@ -118,6 +117,18 @@ class TimingSourceUpdater:
         with self.source.database(readonly=True, logger=self.logger.copy()) as db:
             return db.get_initial_parfile()
 
+    def __get_recorded_template_md5(self):
+        """Get the md5 of the template recorded in the database (falls back to the template in place if not recorded)."""
+
+        recorded_md5 = None
+        if os.path.exists(self.source.paths.db):
+            with self.source.database(readonly=True, logger=self.logger.copy()) as db:
+                recorded_md5 = db.get_all_config().get("__template", {}).get("md5")
+
+        if recorded_md5 is None:
+            recorded_md5 = utils.get_md5sum(self.source.paths.template, raise_if_not_exist=False)
+        return recorded_md5
+
     def __get_missing_archives(self):
         """Get the archives that cannot be reprocessed (i.e., their existing TOAs would be lost after the update)."""
 
@@ -185,19 +196,8 @@ class TimingSourceUpdater:
         new_initial_parfile = load_parfile(self.parfile)
 
         # Get md5 of the old files (for update notes)
-        update_notes = {
-            "timestamp": time.time(),
-            "backup": snapshot_path,
-            "replaced_parfile": self.replace_parfile,
-            "initial_parfile": {
-                "old_md5": old_initial_parfile["md5"] if old_initial_parfile is not None else None,
-                "new_md5": new_initial_parfile["md5"]
-            },
-            "template": {
-                "old_md5": utils.get_md5sum(self.source.paths.template, raise_if_not_exist=False),
-                "new_md5": utils.get_md5sum(self.source.paths.template, raise_if_not_exist=False) # <- again, this is always the current (if no need to update) or new one anyway
-            }
-        }
+        old_timing_model_md5 = utils.get_md5sum(self.source.paths.parfile, raise_if_not_exist=False)
+        old_template_md5 = self.__get_recorded_template_md5() # the template in place may have been changed in place already
 
 
         ################################################
@@ -218,7 +218,6 @@ class TimingSourceUpdater:
 
         # Overwrite the template file with the new template
         self.__copy(self.template, self.source.paths.template)
-        update_notes["template"]["new_md5"] = self.template_info["md5"]
 
 
         ######################################################
@@ -255,7 +254,20 @@ class TimingSourceUpdater:
                     self.logger.warning("Timing will restart from scratch. Resetting pulsar.par to the initial parfile. ", layer=1)
                     write_parfile(new_initial_parfile["text"], self.source.paths.parfile)
 
-        return update_notes
+        # Notes to be attached to the first rerun timing info (new md5 are taken after the files are replaced)
+        return generate_update_notes(
+            kind="update",
+            backup=snapshot_path,
+            timing_model_md5=(old_timing_model_md5, utils.get_md5sum(self.source.paths.parfile)),
+            template_md5=(old_template_md5, self.template_info["md5"]),
+            details={
+                "initial_parfile": {
+                    "updated": old_initial_parfile is None or old_initial_parfile["md5"] != new_initial_parfile["md5"],
+                    "old_md5": old_initial_parfile["md5"] if old_initial_parfile is not None else None,
+                    "new_md5": new_initial_parfile["md5"]
+                }
+            }
+        )
 
     def __rebuild(self, update_notes):
         """
@@ -273,6 +285,7 @@ class TimingSourceUpdater:
                 logger=self.logger.copy(),
                 n_pools=self.ncpus,
                 workspace_root=self.workspace_root,
-                update_notes=update_notes
+                update_notes=update_notes, 
+                update_remark="TIMING_SOURCE_UPDATED"
         ) as ctim:
             return ctim.run()["n_timed"]

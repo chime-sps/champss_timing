@@ -1,9 +1,8 @@
 import os
-import time
 import shutil
 
 from backend.source import is_parfile_valid
-from backend.pipeline import TimingPipeline
+from backend.pipeline import TimingPipeline, generate_update_notes
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
@@ -96,17 +95,18 @@ class TimingModelMerger:
 
         try:
             # Notes to be attached to the first rerun timing info
-            notes_payload = {
-                "timestamp": time.time(),
-                "backup": snapshot_path,
-                "source": self.merge_source,
-                "from_mjd": self.from_mjd,
-                "n_removed_timing_info": self.n_removed,
-                "timing_model": {
-                    "old_md5": utils.get_md5sum(self.source.paths.parfile),
-                    "new_md5": utils.get_md5sum(self.parfile)
+            template_md5 = utils.get_md5sum(self.source.paths.template)
+            notes_payload = generate_update_notes(
+                kind="merge",
+                backup=snapshot_path,
+                timing_model_md5=(utils.get_md5sum(self.source.paths.parfile), utils.get_md5sum(self.parfile)),
+                template_md5=(template_md5, template_md5), # the template is not changed by a merge
+                details={
+                    "source": self.merge_source,
+                    "from_mjd": self.from_mjd,
+                    "n_removed_timing_info": self.n_removed
                 }
-            }
+            )
 
             # Remove the timing info that will be redone
             self.logger.debug(f"Removing {self.n_removed} timing info after MJD {self.mjd_keep}")
