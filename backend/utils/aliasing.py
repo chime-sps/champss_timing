@@ -23,8 +23,8 @@ from ..utils.utils import utils
 from ..utils.logger import logger
 from ..utils.stats_utils import stats_utils
 from ..utils.data_quality import data_quality_utils
+from ..utils.shift_finder import ShiftFinder
 from ..tools.template_utils import StackTemplate
-from ..tools.shift_finder import ShiftFinder
 
 def get_aliasing_finder_from_stackfile(stackfile, n_subs=None, inj_af=None, **kwargs):
     from ..utils.stacked_data import StackedData
