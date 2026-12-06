@@ -1,6 +1,7 @@
 import argparse
 import json
 from cli.source import TimingSources
+from cli.query import PSRInfo
 from cli.pintk import PintkUtils
 
 # Load timing sources
@@ -11,15 +12,14 @@ parser = argparse.ArgumentParser(description="PINTK Utility for CHAMPS Timing Da
 parser.add_argument("--psr", required=True, help="Pulsar name (e.g., J1234+5678)")
 parser.add_argument("-o", "--output-dir", default="/tmp", help="Directory to save generated par and tim files (default: /tmp)")
 parser.add_argument("--mjd-range", nargs=2, type=float, default=[0, 1e32], help="MJD range for TOAs (default: all)")
-parser.add_argument("--par-mjd", type=float, default=None, help="Use the parfile nearest to the specified MJD range")
+parser.add_argument("--par-mjd", type=float, default=None, help="Use the parfile fitted on the specified MJD (otherwise the latest one fitted before it)")
 parser.add_argument("--initial-par", action="store_true", default=False, help="Use initial parfile instead of fitted parfile")
 parser.add_argument("--dealiased-par", action="store_true", default=False, help="Use dealiased parfile instead of fitted parfile")
 parser.add_argument("--no-pintk", action="store_true", help="Do not run pintk after generating files")
 args = parser.parse_args()
 
-source = sources.load(args.psr)
-with source.database(readonly=True) as db_hdl:
-    pintk_utils = PintkUtils(source, db_hdl)
+with PSRInfo(sources, args.psr) as psr_info:
+    pintk_utils = PintkUtils(psr_info)
 
     parfile_path = f"{args.output_dir}/{args.psr}.par"
     timfile_path = f"{args.output_dir}/{args.psr}.tim"

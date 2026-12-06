@@ -5,7 +5,6 @@ import time
 import numpy as np
 import traceback
 import pandas as pd
-import datetime
 
 from cli.source import TimingSources
 from backend.datastores.database import database
@@ -28,7 +27,7 @@ t_start = time.time()
 mdb_hdl = sources.masterdb(readonly=False)
 
 # Initialize parser
-parser = argparse.ArgumentParser(description=f"Run the de-aliasing pipeline for a timing source. The pipeline will also automatically run after the main pipeline processing regularly once the signal-to-noise ratio of the stacked data reaches a certain threshold. \nThe pipeline will generate dealiasing diagnostics under {sources.paths.source_dir}/<psr_id>/dealiasing. If the pulsar's timing solution is likely aliased, the pipeline will attempt to create an unaliased timing solution and write it as dealiased.par. \nTo accept the new unaliased timing solution, run `python champss_timing merge --psr <psr_id> --dealiased`. \nTo trigger the dealiasing pipeline run automatically after the next main pipeline process (so you don't have to manually re-run the de-aliasing pipeline), remove the {sources.paths.source_dir}/<psr_id>/dealiasing directory. \nTo refit the new timing solution, run `python champss_timing pintk --psr <psr_id> --dealiased-par`.")
+parser = argparse.ArgumentParser(description=f"Run the de-aliasing pipeline for a timing source. The pipeline will also automatically run after the main pipeline processing regularly once the signal-to-noise ratio of the stacked data reaches a certain threshold. \nThe pipeline will generate dealiasing diagnostics under {sources.paths.source_dir}/<psr_id>/dealiasing. If the pulsar's timing solution is likely aliased, the pipeline will attempt to create an unaliased timing solution and write it as dealiased.par. \nTo accept the new unaliased timing solution, run `python champss_timing merge --psr <psr_id> --dealiased`. \nTo show the dealias history, run `python champss_timing query dealias --psr <psr_id>`. \nTo trigger the dealiasing pipeline run automatically after the next main pipeline process (so you don't have to manually re-run the de-aliasing pipeline), remove the {sources.paths.source_dir}/<psr_id>/dealiasing directory. \nTo refit the new timing solution, run `python champss_timing pintk --psr <psr_id> --dealiased-par`.")
 parser.add_argument("-p", "--psr", type=str, help="Pulsar name.", default=None, required=True)
 parser.add_argument("-n", "--ncpus", type=int, help="Number of pools.", default=1)
 parser.add_argument("-s", "--subint-snr", type=float, help="Desired SNR per subintegration (default: 15.0).", default=15.0, required=False)
@@ -40,7 +39,6 @@ parser.add_argument("--n-bins", type=int, help="Number of bins for alias factor 
 parser.add_argument("--n-freqs", type=int, help="Number of frequency channels (frequencies are averaged during de-aliasing, but multi-frequency stacked data are produced as a by-product for other purposes).", default=256, required=False)
 parser.add_argument("--mjd-range", type=str, help="MJD range to use for alias factor calculation (e.g., 59000:60000, inclusive).", default=None, required=False)
 parser.add_argument("--backend", type=str, help="Use the data from the specified backend.", default=None, required=False)
-parser.add_argument("--show-history", action="store_true", help="Show dealias history and skip processing.", required=False, default=False)
 parser.add_argument("--no-commit", action="store_true", help="Do not commit changes to the psrdir and database.", required=False, default=False)
 parser.add_argument("--no-beep", action="store_true", help="Do not beep when the process is finished.", required=False, default=False)
 args = parser.parse_args()
@@ -66,42 +64,6 @@ if args.mjd_range is not None:
     mjd_range = list(map(float, args.mjd_range.split(":")))
     if len(mjd_range) != 2:
         raise ValueError("Invalid MJD range.")
-
-
-##################################################
-# Show dealias history                           #
-##################################################
-
-# Print dealias histories
-if args.show_history:
-    # Fetech history
-    with source.database(readonly=True) as db_hdl:
-        dealias_histories = db_hdl.get_all_dealias_history()
-
-    # Format dealias history
-    dealias_histories_formatted = {"Last Updated": [], "AF": [], "N_stacked": [], "SNR_stacked": [], "Remark": []}
-    for this_history in dealias_histories:
-            # A bug in early version of the dealias_utils caused some numbers to be saved as bytes
-        if type(this_history["alias_factor"]) == bytes:
-            import struct
-            this_history["alias_factor"] = struct.unpack('d', this_history["alias_factor"])[0]
-        if type(this_history["snr_stacked"]) == bytes:
-            import struct
-            this_history["snr_stacked"] = struct.unpack('f', this_history["snr_stacked"])[0]
-
-        dealias_histories_formatted["Last Updated"].append(datetime.datetime.fromtimestamp(this_history["timestamp"]).strftime('%Y-%m-%d %H:%M:%S'))
-        dealias_histories_formatted["AF"].append(this_history["alias_factor"])
-        dealias_histories_formatted["N_stacked"].append(this_history["n_stacked"])
-        dealias_histories_formatted["SNR_stacked"].append(this_history["snr_stacked"])
-        dealias_histories_formatted["Remark"].append(this_history["notes"]["remark"])
-        
-    dealias_histories_txt = (
-        "======================== DEALIAS HISTORIES ========================" + "\n" +
-        pd.DataFrame(dealias_histories_formatted).to_string() + "\n" +
-        "==================================================================="
-    )
-    logger.info(dealias_histories_txt)
-    exit()
 
 
 ##################################################

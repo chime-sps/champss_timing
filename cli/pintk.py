@@ -1,38 +1,21 @@
 import subprocess
-from backend.datastores.database import database
 
 class PintkUtils:
-    def __init__(self, source, sourcedb):
-        self.source = source
-        self.sourcedb = sourcedb
+    def __init__(self, psr_info):
+        self.psr_info = psr_info
+        self.source = psr_info.source
+        self.sourcedb = psr_info.sourcedb
 
     def create_parfile(self, initial=False, dealiased=False, par_mjd=None):
         if (initial and dealiased) or (par_mjd is not None and (initial or dealiased)):
             raise ValueError("Cannot use both initial and dealiased parfiles at the same time or with par_mjd specified.")
 
-        if initial:
-            initial_parfile = self.sourcedb.get_initial_parfile()
-            if initial_parfile is None:
-                raise ValueError("No initial parfile is recorded in the database.")
-            return initial_parfile["text"]
-
         if dealiased:
             with open(self.source.paths.dealiased_parfile, 'r') as f:
                 return f.read()
 
-        if par_mjd is not None:
-            # Get all the parfiles indexed by their latest observation MJD
-            parfile_idx_by_mjd = {}
-            for this_info in self.sourcedb.get_all_timing_info():
-                parfile_idx_by_mjd[max(this_info["obs_mjds"])] = this_info["notes"]["fitted_parfile"]
-
-            # Find the parfile with the closest MJD to the specified par_mjd
-            closest_mjd = min(parfile_idx_by_mjd.keys(), key=lambda x: abs(x - par_mjd))
-            print(f"Using parfile closest to MJD {par_mjd}: {parfile_idx_by_mjd[closest_mjd]}")
-
-            return parfile_idx_by_mjd[closest_mjd]
-
-        return self.sourcedb.get_all_timing_info()[-1]["notes"]["fitted_parfile"]
+        # Initial parfile, the parfile fitted on par_mjd (otherwise the latest one fitted before it), or the latest fitted parfile
+        return self.psr_info.get_parfile(initial=initial, mjd=par_mjd)
 
     def create_timfile(self, mjd_range=[0, 1e32], add_rcvr_flag=True):
         timfiles = ""
