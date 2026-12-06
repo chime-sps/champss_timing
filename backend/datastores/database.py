@@ -547,6 +547,14 @@ class database:
         if commit:
             self.conn.commit()
 
+    def remove_config(self, keys, commit=True):
+        """Remove config entries by their keys (e.g., ["settings:use_filters"])."""
+        for key in keys:
+            self.cur.execute("DELETE FROM config WHERE key = ?", (key,))
+
+        if commit:
+            self.conn.commit()
+
     def get_config(self, key):
         self.cur.execute("SELECT value FROM config WHERE key = ?", (key,))
         return self.cur.fetchone()[0]

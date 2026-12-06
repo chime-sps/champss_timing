@@ -2,7 +2,7 @@ import os
 
 from backend.updater import TimingSourceUpdater
 from backend.datastores.database import database
-from backend.pipecore.config import load_parfile
+from backend.pipecore.config import config, load_parfile
 from backend.utils.logger import logger
 from backend.utils.utils import utils
 
@@ -28,6 +28,18 @@ def is_template_changed(source, recorded, logger):
 
     return recorded["template"] != utils.get_md5sum(source.paths.template, raise_if_not_exist=False)
 
+def get_changed_config(source, logger):
+    """Get the config settings (that require reprocessing all archives) changed in the config file since they were recorded in the database, as ["key.sub_key", ...]."""
+
+    if not os.path.exists(source.paths.db):
+        return []
+
+    with source.database(readonly=True, logger=logger.copy()) as db:
+        db_config = db.get_all_config()
+
+    changes = config(path=source.paths.config, logger=logger.copy(), sync=False).get_checklist_changes(db_config)
+    return [".".join(item["key"]) for item, _, _ in changes if item["update"]]
+
 class CLITimingSourceUpdater(TimingSourceUpdater):
     def __init__(self, source, parfile, template, keep_parfile, logger=logger(), **kwargs):
         """
@@ -46,6 +58,9 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
         # Here we save it to self since get_initial_parfile_diff reuses it
         self.recorded = get_recorded_template_and_initial_parfile(source, logger.copy())
 
+        # Config settings changed since recorded (applied by any update since all archives are reprocessed)
+        self.changed_config = get_changed_config(source, logger.copy())
+
         # If no parfile or template is given, look for the ones changed in place
         self.detected_changes = [] # for cli interface
         if parfile is None and template is None:
@@ -57,8 +72,14 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
 
                 self.detected_changes.append("template")
 
-            # If the template was not changed in place, use the latest timing model as the new initial parfile
-            if template is None:
+            # Config change? (nothing else to replace, all archives are reprocessed with the new settings)
+            if len(self.changed_config) > 0:
+                logger.info(f"Will apply the config settings changed in the config file: {', '.join(self.changed_config)}")
+
+                self.detected_changes.append("config")
+
+            # If neither the template nor the config was changed in place, use the latest timing model as the new initial parfile
+            if template is None and len(self.changed_config) == 0:
                 logger.info("No changes detected in the template. Checking the latest timing model...")
                 
                 if self.recorded["initial_parfile"] is None:

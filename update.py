@@ -14,7 +14,7 @@ logger = logger()
 sources = TimingSources(load_error=False, logger=logger.copy())
 
 # Parse arg
-parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. If neither --parfile nor --template is given, the template (paas.std) changed in place is used, or, if it was not changed, the latest timing model (pulsar.par) is used as the new initial parfile. The initial parfile is recorded in the database (see `python champss_timing pintk --psr <psr> --initial-par` to export it).")
+parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. Config settings that require reprocessing (e.g., settings.use_filters) changed in the config file are applied as well. If neither --parfile nor --template is given, the template (paas.std) and config settings changed in place are applied, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile.")
 parser.add_argument("--psr", type=str, required=True, help="Pulsar name.")
 parser.add_argument("--parfile", type=str, default=None, help="New initial parfile.")
 parser.add_argument("--template", type=str, default=None, help="New pulse template.")
@@ -58,6 +58,8 @@ with updater:
     print(f"New initial parfile: {'(unchanged)' if updater.keep_initial_parfile else updater.parfile}")
     print(f"Replace current timing model (pulsar.par): {updater.replace_parfile}")
     print(f"New profile template: {updater.template}")
+    if len(updater.changed_config) > 0:
+        print(f"Config settings to apply: {', '.join(updater.changed_config)}")
     print(f"All archives will be reprocessed and the latest timing will be rerun.")
 
     # Show changes to the initial parfile

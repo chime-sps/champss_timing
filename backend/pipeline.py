@@ -7,12 +7,9 @@ import astropy.units as u
 from .pipecore.timing import timing
 from .pipecore.preprocessing import preprocessing
 from .pipecore.plot import plot
-from .pipecore.config import config, load_parfile, write_parfile
+from .pipecore.config import config, load_parfile, write_parfile, load_template
 from .pipecore.checker import checker
 from .pipecore.dealias import dealias
-from .io.archive import ArchiveReader
-from .datastores.database import database
-from .datastores.archive_cache import archive_cache
 from .utils.logger import logger
 from .utils.utils import utils
 
@@ -143,10 +140,12 @@ class TimingPipeline:
         # Load config
         self.timing_config = config(
             path=self.source.paths.config, 
-            template=self.source.paths.template, 
             logger=self.logger.copy(), 
             db_hdl=self.db_hdl
         ).to_dict()
+
+        # Record the template (if not recorded yet) and make sure it did not change since (the TOAs were made with it)
+        self.check_template()
 
         # Get psr id
         self.psr_id = self.source.psr
@@ -564,6 +563,10 @@ class TimingPipeline:
     ##################################################
     
     def get_untimed_archives(self, ar_list):
+        """
+        Get a list of archive files whose TOAs not exist in the database
+        """
+
         untimed_archives = []
 
         for ar_info in ar_list:
@@ -571,6 +574,27 @@ class TimingPipeline:
                 untimed_archives.append(ar_info)
 
         return untimed_archives
+
+    def check_template(self):
+        """
+        Record the template in the database if no template is recorded yet. Otherwise, make sure the template in place is the recorded one.
+        """
+
+        # Load the template in place
+        template_info = load_template(self.source.paths.template)
+
+        # Record the template if not recorded yet
+        recorded_template = self.db_hdl.get_all_config().get("__template", {})
+        if "md5" not in recorded_template:
+            self.db_hdl.insert_config({"__template": template_info})
+            self.logger.debug(f"Recorded the template in database ({self.source.paths.template})")
+            return
+
+        # Make sure the template did not change since it was recorded
+        if recorded_template["md5"] != template_info["md5"]:
+            self.logger.error(f"The template ({self.source.paths.template}) differs from the one recorded in the database. The existing TOAs were made with the recorded template. ")
+            self.logger.error(f"If it was replaced on purpose, run the update tool (`python champss_timing update --psr {self.source.psr}`) to reprocess all archives with it. ", layer=1)
+            raise Exception("Template changed since it was recorded in the database. ")
 
     def record_initial_parfile_if_not_recorded(self, parfile):
         """

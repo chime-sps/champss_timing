@@ -165,6 +165,7 @@ for pulsar in pulsars:
                 # Truncate config if requested
                 if args.truncate_config:
                     print("Truncating config")
+                    print("p.s., if you aim to update settings specified in the config, consider using the update routine instead of truncation.")
                     db.truncate_config(show_warning=False)
 
                     # Keep the initial parfile (the existing TOAs are based on it)

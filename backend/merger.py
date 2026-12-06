@@ -14,6 +14,8 @@ class TimingModelMerger:
         - replace the current parfile with the new parfile specified
         - rerun the timing starting from the kept timing info
 
+        p.s., this class has nothing related to a neutron star merger :)
+
         Parameters:
         - timing_source: TimingSource to merge the timing model into.
         - parfile: Timing model to merge.

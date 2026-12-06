@@ -5,7 +5,7 @@ from backend.pipeline import TimingPipeline, generate_update_notes
 from backend.datastores.database import database
 from backend.source import is_parfile_valid, is_template_valid
 
-from backend.pipecore.config import load_parfile, write_parfile
+from backend.pipecore.config import config, load_parfile, write_parfile
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
@@ -235,6 +235,10 @@ class TimingSourceUpdater:
             # Update initial parfile stored in database
             self.logger.debug("Updating initial parfile in database", layer=1)
             db.set_initial_parfile(new_initial_parfile)
+
+            # Remove the recorded settings that require reprocessing (e.g., filters) so that the next run records the ones in the config file
+            self.logger.debug("Removing recorded config settings that require reprocessing", layer=1)
+            config.wipe_checklist_values(db)
 
             # Remove all TOAs and archive info so that all archives will be reprocessed
             self.logger.debug("Removing all TOAs and archive info from database", layer=1)
