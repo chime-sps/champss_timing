@@ -42,18 +42,27 @@ try:
         parfile = args.parfile
         merge_source = args.parfile
 
-    merger = CLITimingModelMerger(
-        source=source, 
-        parfile=parfile,
-        from_mjd=args.from_mjd,
-        use_finish=args.dealiased,
-        merge_source=merge_source,
-        ncpus=args.ncpus,
-        run_checkers=not args.skip_checkers,
-        run_dealiasing=not args.skip_dealiasing,
-        workspace_root=sources.paths.workspace,
-        logger=logger.copy()
-    )
+    # Choose the right merger to use
+    if args.force:
+        merger = CLITimingModelForceMerger(
+            source=source,
+            parfile=parfile,
+            logger=logger.copy()
+        )
+    else:
+        merger = CLITimingModelMerger(
+            source=source, 
+            parfile=parfile,
+            from_mjd=args.from_mjd,
+            use_finish=args.dealiased,
+            merge_source=merge_source,
+            ncpus=args.ncpus,
+            run_checkers=not args.skip_checkers,
+            run_dealiasing=not args.skip_dealiasing,
+            workspace_root=sources.paths.workspace,
+            logger=logger.copy()
+        )
+
 except Exception as e:
     logger.error(f"Invalid input: {e}")
     sys.exit(1)
@@ -64,13 +73,6 @@ if args.force:
     if args.from_mjd is not None:
         logger.error("Invalid input: --from-mjd cannot be used with --force (timing is not rerun).")
         sys.exit(1)
-    
-    # Overwrite the merger with the force merger
-    merger = CLITimingModelForceMerger(
-        source=source,
-        parfile=parfile,
-        logger=logger.copy()
-    )
 
     # Print information about the force merge
     print(f"Force merging timing model into: {args.psr}")

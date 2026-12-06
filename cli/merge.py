@@ -2,6 +2,7 @@ import os
 import shutil
 
 from backend.merger import TimingModelMerger
+from backend.source import is_parfile_valid
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 from backend.pipecore.config import load_parfile
@@ -26,12 +27,16 @@ class CLITimingModelForceMerger:
         self.parfile = parfile
         self.logger = logger
 
-    def merge(self):
+        # The only sanity check: a broken pulsar.par would break the next pipeline run
         if not os.path.isfile(self.parfile):
             raise FileNotFoundError(f"Parfile '{self.parfile}' does not exist.")
+        if not is_parfile_valid(self.parfile):
+            raise ValueError(f"Invalid parfile '{self.parfile}'")
 
-        # Force merge by copying the new parfile over the existing one
-        shutil.copy(self.parfile, self.source.paths.parfile)
+    def merge(self):
+        # Force merge by copying the new parfile over the existing one (skip if it is already in place)
+        if not (os.path.exists(self.source.paths.parfile) and os.path.samefile(self.parfile, self.source.paths.parfile)):
+            shutil.copy(self.parfile, self.source.paths.parfile)
         self.logger.info(f"Timing model force merged from '{self.parfile}' into '{self.source.paths.parfile}'.")
 
 class CLITimingModelMerger(TimingModelMerger):
