@@ -1,6 +1,5 @@
 import os
 import json
-import time
 import shutil
 import traceback
 import astropy.units as u
@@ -152,9 +151,6 @@ class TimingPipeline:
         # Check folder exists
         if not os.path.isdir(self.source.psrdir):
             raise FileNotFoundError(f"Directory {self.source.psrdir} not found for pulsar directory")
-        if not os.path.isdir(self.source.paths.parfile_bakdir):
-            os.makedirs(self.source.paths.parfile_bakdir)
-            self.logger.debug(f"Created timing model backup directory {self.source.paths.parfile_bakdir}")
 
         # Check model and template exist
         if not os.path.isfile(self.source.paths.template):
@@ -490,11 +486,7 @@ class TimingPipeline:
                 self.logger.debug(f"Saving timing info to database")
                 self.commit_timing_info(ar_list_filtered, mjds, tim.pint)
 
-                # Backup old timing model
-                backup_filename = f"{self.source.paths.parfile_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
-                backup_filename = utils.no_overwriting_name(backup_filename) # Avoid overwriting
-                self.logger.debug(f" Backing up old timing model: {self.source.paths.parfile} > {backup_filename}")
-                shutil.copy(self.source.paths.parfile, f"{backup_filename}")
+                # Write new timing model (every fitted timing model is recorded in the timing info in database)
                 self.logger.debug(f" Writing new timing model > {self.source.paths.parfile}")
                 shutil.copy(tim.par_output, self.source.paths.parfile)
 

@@ -312,7 +312,7 @@ class TimingSource:
             config=f"{self.psrdir}/champss_timing.config",
             parfile=f"{self.psrdir}/pulsar.par",
             template=f"{self.psrdir}/paas.std",
-            parfile_bakdir=f"{self.psrdir}/parfile_bak",
+            parfile_bakdir=f"{self.psrdir}/parfile_bak", # legacy from pipeline v2: only read to migrate initial_parfile.bak from previous pipeline versions
             archive_cache=f"{self.psrdir}/__champss_archive_cache__",
             backup=f"{self.psrdir}/backup",
             diagnostic_plot=f"{self.psrdir}/champss_diagnostic.pdf",
