@@ -10,6 +10,7 @@ from cli.source import TimingSources
 from backend.datastores.database import database
 from backend.utils.logger import logger
 from backend.utils.utils import utils
+from backend.pipecore.config import config
 from backend.tools.dealiasing import (
     Dealiasing, 
     estimate_minimal_obs_for_subint_snr_from_database, 
@@ -24,19 +25,18 @@ from backend.tools.dealiasing import (
 logger = logger()
 sources = TimingSources(logger=logger.copy())
 t_start = time.time()
-mdb_hdl = sources.masterdb(readonly=False)
 
 # Initialize parser
 parser = argparse.ArgumentParser(description=f"Run the de-aliasing pipeline for a timing source. The pipeline will also automatically run after the main pipeline processing regularly once the signal-to-noise ratio of the stacked data reaches a certain threshold. \nThe pipeline will generate dealiasing diagnostics under {sources.paths.source_dir}/<psr_id>/dealiasing. If the pulsar's timing solution is likely aliased, the pipeline will attempt to create an unaliased timing solution and write it as dealiased.par. \nTo accept the new unaliased timing solution, run `python champss_timing merge --psr <psr_id> --dealiased`. \nTo show the dealias history, run `python champss_timing query dealias --psr <psr_id>`. \nTo trigger the dealiasing pipeline run automatically after the next main pipeline process (so you don't have to manually re-run the de-aliasing pipeline), remove the {sources.paths.source_dir}/<psr_id>/dealiasing directory. \nTo refit the new timing solution, run `python champss_timing pintk --psr <psr_id> --dealiased-par`.")
 parser.add_argument("-p", "--psr", type=str, help="Pulsar name.", default=None, required=True)
 parser.add_argument("-n", "--ncpus", type=int, help="Number of pools.", default=1)
-parser.add_argument("-s", "--subint-snr", type=float, help="Desired SNR per subintegration (default: 15.0).", default=15.0, required=False)
-parser.add_argument("-N", "--n-files", type=int, help="Maximum number of archives to use (set N=0 to use all available files; default=200).", default=200, required=False)
+parser.add_argument("-s", "--subint-snr", type=float, help="Desired SNR per subintegration (default: dealiasing.min_snr_per_subint in the config file).", default=None, required=False)
+parser.add_argument("-N", "--n-files", type=int, help="Maximum number of archives to use (set N=0 to use all available files; default: dealiasing.max_n_files in the config file).", default=None, required=False)
 parser.add_argument("--parfile", type=str, help=f"Specify the path to timing model (default: {sources.paths.source_dir}/<psr_id>/pulsar.par).", default=None, required=False)
 parser.add_argument("--ignore-subints", type=str, help="Subint indices to ignore for alias factor calculation (e.g., 0,1,2).", default=None, required=False)
-parser.add_argument("--n-subints", type=int, help="Binsize for alias factor calculation.", default=8, required=False)
-parser.add_argument("--n-bins", type=int, help="Number of bins for alias factor calculation.", default=256, required=False)
-parser.add_argument("--n-freqs", type=int, help="Number of frequency channels (frequencies are averaged during de-aliasing, but multi-frequency stacked data are produced as a by-product for other purposes).", default=256, required=False)
+parser.add_argument("--n-subints", type=int, help="Binsize for alias factor calculation (default: dealiasing.n_subints in the config file).", default=None, required=False)
+parser.add_argument("--n-bins", type=int, help="Number of bins for alias factor calculation (default: dealiasing.n_bins in the config file).", default=None, required=False)
+parser.add_argument("--n-freqs", type=int, help="Number of frequency channels (frequencies are averaged during de-aliasing, but multi-frequency stacked data are produced as a by-product for other purposes; default: dealiasing.n_freqs in the config file).", default=None, required=False)
 parser.add_argument("--mjd-range", type=str, help="MJD range to use for alias factor calculation (e.g., 59000:60000, inclusive).", default=None, required=False)
 parser.add_argument("--backend", type=str, help="Use the data from the specified backend.", default=None, required=False)
 parser.add_argument("--no-commit", action="store_true", help="Do not commit changes to the psrdir and database.", required=False, default=False)
@@ -47,6 +47,12 @@ args = parser.parse_args()
 if args.psr not in sources:
     raise ValueError(f"Pulsar directory not found: {sources.get_psrdir_path(args.psr)}")
 source = sources.load(args.psr)
+
+# Fill in the options not given from the config file (i.e., the same settings as the dealiasing run by the main pipeline)
+dealias_config = config(path=source.paths.config, logger=logger.copy(), sync=False).to_dict()["dealiasing"]
+for arg, key in [("subint_snr", "min_snr_per_subint"), ("n_files", "max_n_files"), ("n_subints", "n_subints"), ("n_bins", "n_bins"), ("n_freqs", "n_freqs")]:
+    if getattr(args, arg) is None:
+        setattr(args, arg, dealias_config[key])
 
 
 ##################################################
@@ -75,6 +81,10 @@ logger.info(f"Pulsar: {args.psr}")
 logger.info(f"Number of pools: {args.ncpus}")
 logger.info(f"Ignore subints: {args.ignore_subints}")
 logger.info(f"Number of subints: {args.n_subints}")
+logger.info(f"Number of bins: {args.n_bins}")
+logger.info(f"Number of frequency channels: {args.n_freqs}")
+logger.info(f"Desired SNR per subint: {args.subint_snr}")
+logger.info(f"Maximum number of archives: {args.n_files if args.n_files != 0 else 'all'}")
 logger.info(f"MJD range: {mjd_range}")
 
 
@@ -114,7 +124,10 @@ min_obs_by_rcvr = estimate_minimal_obs_for_subint_snr_from_database(source.paths
 
 # Get the list all available files
 ar_list_by_backend = {}
-for f_info in mdb_hdl.get_raw_data_by_mjd_range(args.psr, mjd_range=mjd_range):
+with sources.masterdb(readonly=True) as mdb_hdl:
+    raw_data = mdb_hdl.get_raw_data_by_mjd_range(args.psr, mjd_range=mjd_range)
+
+for f_info in raw_data:
     # Skip bad files
     if f_info["status"] != "good":
         logger.info(f"Skipping archive {f_info['location']} due to bad status.")
