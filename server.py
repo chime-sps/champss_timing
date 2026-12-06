@@ -5,7 +5,7 @@ import time
 import argparse
 
 from web import server
-from cli.config import CLIConfig
+from cli.source import TimingSources
 
 try:
     import git
@@ -15,7 +15,7 @@ except ImportError:
     print("gitpython is not installed. Using subprocess instead.")
 
 # Load configuration
-cli_config = CLIConfig(load_error=False)
+sources = TimingSources(load_error=False)
 
 # Initialize parser
 parser = argparse.ArgumentParser(description="CHAMPSS Timing Pipeline Web Server")
@@ -34,7 +34,7 @@ args = parser.parse_args()
 # Initialize parameters
 repo_url = args.repo
 ssh_key = args.ssh_key
-psr_dir = os.path.abspath(f"./timing_sources")
+psr_dir = os.path.abspath(sources.paths.source_dir)
 
 # Start the web server
 def update_repo(dir):
@@ -50,7 +50,7 @@ def update_repo(dir):
 
     # Check if the directory exists
     if os.path.exists(dir):
-        os.system(f"rm -rf " + os.path.abspath("./timing_sources"))
+        os.system(f"rm -rf " + os.path.abspath(sources.paths.source_dir))
         print("Remove the old directory: %s" % dir)
 
     # Construct options
@@ -71,12 +71,12 @@ def update_repo(dir):
 # Parse slack token
 slack_token = None
 if args.slack is not None:
-    if args.slack in cli_config.config["slack_token"]:
+    if args.slack in sources.config["slack_token"]:
         print(f"Using {args.slack} slack token.")
         slack_token = {
-            "CHANNEL_ID": cli_config.config["slack_token"][args.slack]["CHANNEL_ID"],
-            "SLACK_BOT_TOKEN": cli_config.config["slack_token"][args.slack]["SLACK_BOT_TOKEN"],
-            "SLACK_APP_TOKEN": cli_config.config["slack_token"][args.slack]["SLACK_APP_TOKEN"]
+            "CHANNEL_ID": sources.config["slack_token"][args.slack]["CHANNEL_ID"],
+            "SLACK_BOT_TOKEN": sources.config["slack_token"][args.slack]["SLACK_BOT_TOKEN"],
+            "SLACK_APP_TOKEN": sources.config["slack_token"][args.slack]["SLACK_APP_TOKEN"]
         }
     else:
         raise ValueError("Unknown slack token name.")

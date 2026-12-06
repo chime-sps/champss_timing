@@ -1,37 +1,34 @@
 import os
-import glob
 import time
-import datetime
 import traceback
-import pandas as pd
-import tqdm
 import sys
 import argparse
-from multiprocessing import Pool
 from backend.pipeline import TimingPipeline
-from backend.utils import logger, utils
-from backend.datastores import database, tmg_master
-from cli.config import CLIConfig
-from cli.source import load_timing_source
+from backend.utils import logger
+from cli.source import TimingSources
 
 import ssl
 ssl._create_default_https_context = ssl._create_unverified_context  # To avoid SSL error on Narval
 
-# Load configuration
-cli_config = CLIConfig(load_error=False)
-
 # Initialize logger
 logger = logger.logger()
+
+# Load timing sources
+sources = TimingSources(load_error=False, logger=logger.copy())
 
 # Parse arg
 parser = argparse.ArgumentParser(description="CHAMPSS Timing Main Pipeline.")
 parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use.")
-parser.add_argument("--psr", type=str, help="Pulsar name (run timing for all pulsars if not specified).")
+parser.add_argument("--psr", type=str, action="append", help="Pulsar name (can be given multiple times; run timing for all pulsars if not specified).")
 parser.add_argument("--no-beep", action="store_true", help="Disable beep sound at the end of the script.")
 parser.add_argument("--no-cleanup", action="store_true", default=False, help="Disable cleaning up temporary files after pipeline run.")
 parser.add_argument("--skip-checkers", action="store_true", default=False, help="Skip running checkers after timing.")
 parser.add_argument("--skip-dealiasing", action="store_true", default=False, help="Skip running dealiasing pipeline after timing.")
 args = parser.parse_args()
+
+# Remove duplicated pulsars (keep order)
+if args.psr is not None:
+    args.psr = list(dict.fromkeys(args.psr))
 
 # Get run_checkers
 run_checkers = True
@@ -45,107 +42,84 @@ if args.skip_dealiasing:
     print("Skipping dealiasing after timing.")
 
 print(f"Number of CPUs: {args.ncpus}")
-print(f"Pulsar: {args.psr}")
+print(f"Pulsar: {', '.join(args.psr) if args.psr else 'all'}")
 print(f"Run checkers: {run_checkers}")
 print(f"Run dealiasing: {run_dealiasing}")
 print(f"Clean up temporary files: {not args.no_cleanup}")
 print(f"Start timing... (press Ctrl+C to cancel)")
 time.sleep(3)
 
-# Define
-TIMING_SOURCES_PATH = "./timing_sources"
-MASTER_DB_PATH = TIMING_SOURCES_PATH + "/TMGMaster.sqlite3.db"
-CONFIG_FILENAME = "champss_timing.config"
-MODEL_FILENAME = "pulsar.par"
-TEMPLATE_FILENAME = "paas.std"
-BACKENDS = cli_config.config["backends"]
-N_POOL = args.ncpus
-
 # Fetch master db
-with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tm_hdl:
+with sources.masterdb(readonly=True) as tm_hdl:
     # Load pulsars
-    pulsars = []
-    if args.psr == None:
-        dirs = glob.glob(f"{TIMING_SOURCES_PATH}/*")
-        for d in dirs:
-            if os.path.isdir(d):
-                pulsars.append(d.split("/")[-1])
-    else:
-        pulsars = [args.psr]
+    pulsars = sources.list() if args.psr is None else args.psr
 
-    # Get pulsar_data
-    pulsar_data = []
+    # Get timing sources
+    timing_sources = []
     for pulsar in pulsars:
-        # Check if model exists
-        model_path = f"{TIMING_SOURCES_PATH}/{pulsar}/{MODEL_FILENAME}"
-        if not os.path.exists(model_path):
-            logger.error(f"Model file not found: {model_path}")
-            continue
-
-        # Check if template exists
-        template_path = f"{TIMING_SOURCES_PATH}/{pulsar}/{TEMPLATE_FILENAME}"
-        if not os.path.exists(template_path):
-            logger.error(f"Template file not found: {template_path}")
+        # Check if pulsar directory exists
+        if pulsar not in sources:
+            logger.error(f"Pulsar directory not found: {sources.get_psrdir_path(pulsar)}")
             continue
 
         # Query master db
-        source, counts = load_timing_source(tm_hdl, TIMING_SOURCES_PATH, pulsar, BACKENDS, logger=logger.copy())
+        source = sources.load(pulsar, with_data=True, tm_hdl=tm_hdl)
 
-        # Create pulsar data
-        this_pulsar_data = {
-            "id": pulsar,
-            "dir": f"{TIMING_SOURCES_PATH}/{pulsar}", 
-            "log": f"{TIMING_SOURCES_PATH}/{pulsar}/script_log.txt",
-            "config": f"{TIMING_SOURCES_PATH}/{pulsar}/{CONFIG_FILENAME}",
-            "model": f"{TIMING_SOURCES_PATH}/{pulsar}/{MODEL_FILENAME}",
-            "template": f"{TIMING_SOURCES_PATH}/{pulsar}/{TEMPLATE_FILENAME}",
-            "source": source, 
-            "counts": counts
-        }
+        # Check if model exists
+        if not os.path.exists(source.paths.parfile):
+            logger.error(f"Model file not found: {source.paths.parfile}")
+            continue
+
+        # Check if template exists
+        if not os.path.exists(source.paths.template):
+            logger.error(f"Template file not found: {source.paths.template}")
+            continue
 
         # Check if there are files to process
-        if this_pulsar_data["counts"]["total"] == 0:
+        if source.count_obs()["total"] == 0:
             logger.error(f"No data to process for {pulsar}")
             continue
 
-        pulsar_data.append(this_pulsar_data)
+        timing_sources.append(source)
 
 # Start timing
 timing_results = []
-for d in pulsar_data:
-    logger.debug(f"Timing {d['id']}")
-    logger.debug(f"> PsrDir: {d['dir']}")
-    logger.debug(f"> Model: {d['model']}")
-    logger.debug(f"> Template: {d['template']}")
+for source in timing_sources:
+    counts = source.count_obs()
+    logger.debug(f"Timing {source.psr}")
+    logger.debug(f"> PsrDir: {source.psrdir}")
+    logger.debug(f"> Model: {source.paths.parfile}")
+    logger.debug(f"> Template: {source.paths.template}")
     logger.debug(f"> Data: ")
-    for c in d["counts"]:
-        logger.debug(f"> {c}: {d['counts'][c]}", layer=1)
-    timing_results.append({"psr": d['id'], "n_files": d['counts']["total"], "success": True, "n_timed": 0})
+    for c in counts:
+        logger.debug(f"> {c}: {counts[c]}", layer=1)
+    timing_results.append({"psr": source.psr, "n_files": counts["total"], "success": True, "n_timed": 0})
 
     try:
         # Start timing
-        logger.debug(f"Starting pipeline for {d['id']}")
+        logger.debug(f"Starting pipeline for {source.psr}")
         with TimingPipeline(
-                source=d["source"],
+                source=source,
                 run_checkers=run_checkers,
                 run_dealiasing=run_dealiasing,
                 logger=logger.copy(),
                 workspace_cleanup=not args.no_cleanup,
-                n_pools=N_POOL
+                workspace_root=sources.paths.workspace,
+                n_pools=args.ncpus
         ) as ctim:
             timing_results[-1]["n_timed"] = ctim.run()["n_timed"]
         
     except Exception as e:
-        logger.error(f"Error while timing {d['id']}: {e}")
+        logger.error(f"Error while timing {source.psr}: {e}")
         logger.error(traceback.format_exc())
         timing_results[-1]["success"] = False
     
     # Update master db
     try:
-        with tmg_master.tmg_master(MASTER_DB_PATH) as tm_hdl:
+        with sources.masterdb(readonly=False) as tm_hdl:
             tm_hdl.update_timing(
-                psr_id=d["id"], 
-                timing_dir=os.path.abspath(d["dir"]),
+                psr_id=source.psr, 
+                timing_dir=os.path.abspath(source.psrdir),
                 last_updated=time.time(), 
                 last_status="ok" if timing_results[-1]["success"] else "error", 
                 notes={}, 
@@ -156,22 +130,10 @@ for d in pulsar_data:
         logger.error(f"Error while syncing status with master db: {e}")
         logger.error(traceback.format_exc())
 
-# Generate timing results text
-timing_results = pd.DataFrame(timing_results)
-timing_results_txt = (
-        "============== TIMING RESULTS ==============" + "\n" +
-        pd.DataFrame(timing_results).to_string() + "\n" +
-        "============================================"
-)
-
-# Save summary
-with open(f"{TIMING_SOURCES_PATH}/timing_summary.txt", "w") as f:
-    f.write(timing_results_txt)
-
 # Send alert when finished
 if not args.no_beep:
     logger.cli_alert()
 
-# If any timing failed, end with a non-zero exit code
-if not timing_results["success"].all():
+# If any timing failed (or nothing could be timed), end with a non-zero exit code
+if len(timing_results) == 0 or not all(r["success"] for r in timing_results):
     sys.exit(1)

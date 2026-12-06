@@ -3,19 +3,17 @@ import time
 import argparse
 import traceback
 
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from cli.merge import CLITimingModelMerger
 from backend.utils.logger import logger
 
-TIMING_SOURCES_PATH = "./timing_sources"
-TMG_MASTER_DB_PATH = "./timing_sources/TMGMaster.sqlite3.db"
 N_RETIMED_WARNING = 30 # warn if more than this number of observations will be retimed
-
-# Load configuration
-cli_config = CLIConfig(load_error=False)
 
 # Initialize logger
 logger = logger()
+
+# Load timing sources
+sources = TimingSources(load_error=False, logger=logger.copy())
 
 # Parse arg
 parser = argparse.ArgumentParser(description="Merge a timing model into a timing source: replace the current timing model (pulsar.par) and rerun timing from where it was fitted. TOAs are not changed (use the update tool to change the initial parfile or template, which reprocesses all archives).")
@@ -30,21 +28,21 @@ parser.add_argument("--skip-dealiasing", action="store_true", default=False, hel
 parser.add_argument("--confirm", action="store_true", help="Confirm without asking.")
 args = parser.parse_args()
 
-# Timing model to merge
-if args.dealiased:
-    parfile = f"{TIMING_SOURCES_PATH}/{args.psr}/dealiasing/dealiased.par"
-    merge_source = "dealiased"
-else:
-    parfile = args.parfile
-    merge_source = args.parfile
-
 # Check inputs before touching anything
 try:
+    # Load timing source
+    source = sources.load(args.psr, with_data=True)
+
+    # Timing model to merge
+    if args.dealiased:
+        parfile = source.paths.dealiased_parfile
+        merge_source = "dealiased"
+    else:
+        parfile = args.parfile
+        merge_source = args.parfile
+
     merger = CLITimingModelMerger(
-        sourcedir=TIMING_SOURCES_PATH, 
-        psr=args.psr, 
-        master_db_path=TMG_MASTER_DB_PATH, 
-        backends=cli_config.config["backends"],
+        source=source, 
         parfile=parfile,
         from_mjd=args.from_mjd,
         use_finish=args.dealiased,
@@ -52,6 +50,7 @@ try:
         ncpus=args.ncpus,
         run_checkers=not args.skip_checkers,
         run_dealiasing=not args.skip_dealiasing,
+        workspace_root=sources.paths.workspace,
         logger=logger.copy()
     )
 except Exception as e:

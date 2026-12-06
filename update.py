@@ -3,18 +3,15 @@ import time
 import argparse
 import traceback
 
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from cli.update import CLITimingSourceUpdater
 from backend.utils.logger import logger
 
-TIMING_SOURCES_PATH = "./timing_sources"
-TMG_MASTER_DB_PATH = "./timing_sources/TMGMaster.sqlite3.db"
-
-# Load configuration
-cli_config = CLIConfig(load_error=False)
-
 # Initialize logger
 logger = logger()
+
+# Load timing sources
+sources = TimingSources(load_error=False, logger=logger.copy())
 
 # Parse arg
 parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. If neither --par nor --template is given, the template (paas.std) and initial parfile (parfile_bak/initial_parfile.bak) changed in place are used, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile.")
@@ -35,17 +32,15 @@ if args.keep_parfile and args.parfile is None:
 # Check inputs before touching anything
 try:
     updater = CLITimingSourceUpdater(
+        sources.load(args.psr, with_data=True), 
         args.parfile, 
         args.template, 
         args.keep_parfile, 
-        TIMING_SOURCES_PATH, 
-        args.psr, 
-        TMG_MASTER_DB_PATH, 
-        cli_config.config["backends"], 
         allow_missing=args.allow_missing, 
         ncpus=args.ncpus, 
         run_checkers=not args.skip_checkers, 
         run_dealiasing=not args.skip_dealiasing, 
+        workspace_root=sources.paths.workspace,
         logger=logger.copy()
     )
 except Exception as e:

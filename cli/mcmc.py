@@ -1,4 +1,5 @@
 import os
+import shutil
 from pint.models import get_model_and_toas
 from pint import logging
 
@@ -14,9 +15,10 @@ class CLIMCMCFitter:
     Command Line Interface for MCMC Fitter.
     """
 
-    def __init__(self, psr, output, nwalkers, nsteps, ncpus, logger, tmpdir="/tmp"):
+    def __init__(self, source, output, nwalkers, nsteps, ncpus, logger, tmpdir="/tmp"):
         # Initialize parameters
-        self.psr = psr
+        self.source = source
+        self.psr = source.psr
         self.output = output
         self.nwalkers = nwalkers
         self.nsteps = nsteps
@@ -30,17 +32,15 @@ class CLIMCMCFitter:
         if not os.path.exists(self.tmpdir):
             os.makedirs(self.tmpdir)
 
-        # Make sure the pulsar directory exists
-        self.psr_dir = f"./timing_sources/{self.psr}"
-        if not os.path.exists(self.psr_dir):
-            raise FileNotFoundError(f"Pulsar directory {self.psr_dir} does not exist.")
+        # Pulsar directory (checked when the timing source is loaded)
+        self.psr_dir = source.psrdir
 
         # Set output directory
         if self.output == None:
             self.output = self.psr_dir + "/mcmc_report.pdf"
 
         # Initialize database handler
-        self.db_hdl = database(self.psr_dir + "/champss_timing.sqlite3.db", readonly=True)
+        self.db_hdl = database(source.paths.db, readonly=True)
 
     def __enter__(self):
         self.db_hdl.initialize()
@@ -50,10 +50,14 @@ class CLIMCMCFitter:
         if self.db_hdl:
             self.db_hdl.close()
 
+        # Remove temporary directory
+        if os.path.exists(self.tmpdir):
+            shutil.rmtree(self.tmpdir)
+
     def fit(self):
-        # Get paths
-        parfile = os.path.join(self.psr_dir, "pulsar.par")
-        timfile = os.path.join(self.psr_dir, "pulsar.tim")
+        # Get paths (temporary files, not to overwrite the timing model of the timing source)
+        parfile = os.path.join(self.tmpdir, "pulsar.par")
+        timfile = os.path.join(self.tmpdir, "pulsar.tim")
 
         # Create parfile
         with open(parfile, "w") as f:

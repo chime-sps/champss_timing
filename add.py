@@ -6,13 +6,10 @@ import sys
 import time
 import readline
 
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from cli.search import CLIInitialTimingSolutionSearch
 from cli.masterdb import CLIMasterDBHandler
 from cli.add import CLINewPulsar
-
-TIMING_SOURCES_PATH = "./timing_sources"
-TMG_MASTER_DB_PATH = "./timing_sources/TMGMaster.sqlite3.db"
 
 ##########################################
 # Helper functions
@@ -297,8 +294,8 @@ def finalize():
     # Insert raw data
     if finalize_option in ["time", "insert"]:
         CLIMasterDBHandler(
-            db_path=TMG_MASTER_DB_PATH,
-            backends=cli_config.config["backends"], 
+            db_path=sources.paths.masterdb,
+            backends=sources.backends, 
             fast_mode_mem_gb=1
         ).insert_data(
             placeholder_if_corrupted=False, 
@@ -323,10 +320,10 @@ def cleanup(new_pulsar):
         return
 
     # Ensure the target directory is within the timing sources path before removing
-    root = os.path.realpath(TIMING_SOURCES_PATH)
+    root = os.path.realpath(sources.paths.source_dir)
     target = os.path.realpath(psrdir)
     if target == root or os.path.commonpath([root, target]) != root:
-        print(f"Partial setup left in {psrdir} (outside {TIMING_SOURCES_PATH}; not removing).")
+        print(f"Partial setup left in {psrdir} (outside {sources.paths.source_dir}; not removing).")
         return
 
     # Ask the user whether to remove the partially created directory
@@ -356,8 +353,8 @@ def cleanup(new_pulsar):
 # Main loop
 ##########################################
 
-# Initialize config
-cli_config = CLIConfig()
+# Initialize timing sources (and config)
+sources = TimingSources()
 
 # Initialize parser
 parser = argparse.ArgumentParser(description="Add a new pulsar to the timing sources.")
@@ -365,7 +362,7 @@ parser.add_argument("--psr", help="The name of the new pulsar.")
 args = parser.parse_args()
 
 # Initializer a new pulsar handler
-new_pulsar = CLINewPulsar(TIMING_SOURCES_PATH)
+new_pulsar = CLINewPulsar(sources.paths.source_dir)
 
 # Check if new pulsar name is valid. 
 if not new_pulsar.add_psr_name(args.psr):

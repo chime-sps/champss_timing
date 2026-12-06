@@ -3,8 +3,7 @@ import os
 import time
 import subprocess
 
-from cli.config import CLIConfig
-from backend.datastores import database
+from cli.source import TimingSources
 from backend.tools.template_utils import StackTemplate, get_template_from_archive, get_template_from_stacked_data
 from backend.utils.logger import logger
 
@@ -27,7 +26,7 @@ def run_paas(filename, output, center, logger, max_retries=3):
         logger.info(f"Template centered and saved to {output}")
 
 # Load configuration
-cli_config = CLIConfig(load_error=False)
+sources = TimingSources(load_error=False)
 
 # Initialize logger
 logger = logger()
@@ -90,7 +89,7 @@ if args.action == "stack":
     # Get profiles and dm
     pulse_profiles = {}
     dm = None
-    with database.database(f"./timing_sources/{args.psr}/champss_timing.sqlite3.db", readonly=True, logger=logger.copy()) as db_hdl:
+    with sources.load(args.psr).database(readonly=True, logger=logger.copy()) as db_hdl:
         logger.debug("Reading profiles from database...", layer=1)
 
         toas = db_hdl.get_all_toas()
@@ -142,7 +141,7 @@ elif args.action == "stackfile":
     if args.stackfile is not None:
         stacked_data = StackedData.load(args.stackfile)
     elif args.psr is not None:
-        path = f"./timing_sources/{args.psr}/dealiasing/stacked_data.npz"
+        path = sources.load(args.psr).paths.dealiasing_stacked_data
 
         # Check if exists
         if not os.path.exists(path):
@@ -173,7 +172,7 @@ elif args.action == "center":
     if args.template is None:
         if args.psr is None:
             raise ValueError("Either a template file or a pulsar name must be provided.")
-        args.template = f"./timing_sources/{args.psr}/paas.std"
+        args.template = sources.load(args.psr).paths.template
         logger.info(f"Using default template file for pulsar {args.psr}: {args.template}")
     
     if args.output is None:

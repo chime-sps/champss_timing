@@ -7,9 +7,8 @@ import traceback
 import pandas as pd
 import datetime
 
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from backend.datastores.database import database
-from backend.datastores.tmg_master import tmg_master
 from backend.utils.logger import logger
 from backend.utils.utils import utils
 from backend.tools.dealiasing import (
@@ -24,21 +23,17 @@ from backend.tools.dealiasing import (
 
 # Initialize modules and parameters
 logger = logger()
-cli_config = CLIConfig()
-TIMING_SOURCES_PATH = "./timing_sources"
-MASTER_DB_PATH = TIMING_SOURCES_PATH + "/TMGMaster.sqlite3.db"
-TEMPDIR = "./__champss_timing__workspace/__alias_utils_workspaces"
-JUMPS = cli_config.get_config()["toa_jumps"]
+sources = TimingSources(logger=logger.copy())
 t_start = time.time()
-mdb_hdl = tmg_master(MASTER_DB_PATH)
+mdb_hdl = sources.masterdb(readonly=False)
 
 # Initialize parser
-parser = argparse.ArgumentParser(description=f"Run the de-aliasing pipeline for a timing source. The pipeline will also automatically run after the main pipeline processing regularly once the signal-to-noise ratio of the stacked data reaches a certain threshold. \nThe pipeline will generate dealiasing diagnostics under {TIMING_SOURCES_PATH}/<psr_id>/dealiasing. If the pulsar's timing solution is likely aliased, the pipeline will attempt to create an unaliased timing solution and write it as dealiased.par. \nTo accept the new unaliased timing solution, replace {TIMING_SOURCES_PATH}/<psr_id>/pulsar.par with {TIMING_SOURCES_PATH}/<psr_id>/dealiasing/dealiased.par. \nTo trigger the dealiasing pipeline run automatically after the next main pipeline process (so you don't have to manually re-run the de-aliasing pipeline), remove the {TIMING_SOURCES_PATH}/<psr_id>/dealiasing directory. \nTo refit the new timing solution, run `python champss_timing pintk --psr <psr_id> --dealiased-par`.")
+parser = argparse.ArgumentParser(description=f"Run the de-aliasing pipeline for a timing source. The pipeline will also automatically run after the main pipeline processing regularly once the signal-to-noise ratio of the stacked data reaches a certain threshold. \nThe pipeline will generate dealiasing diagnostics under {sources.paths.source_dir}/<psr_id>/dealiasing. If the pulsar's timing solution is likely aliased, the pipeline will attempt to create an unaliased timing solution and write it as dealiased.par. \nTo accept the new unaliased timing solution, run `python champss_timing merge --psr <psr_id> --dealiased`. \nTo trigger the dealiasing pipeline run automatically after the next main pipeline process (so you don't have to manually re-run the de-aliasing pipeline), remove the {sources.paths.source_dir}/<psr_id>/dealiasing directory. \nTo refit the new timing solution, run `python champss_timing pintk --psr <psr_id> --dealiased-par`.")
 parser.add_argument("-p", "--psr", type=str, help="Pulsar name.", default=None, required=True)
 parser.add_argument("-n", "--ncpus", type=int, help="Number of pools.", default=1)
 parser.add_argument("-s", "--subint-snr", type=float, help="Desired SNR per subintegration (default: 15.0).", default=15.0, required=False)
 parser.add_argument("-N", "--n-files", type=int, help="Maximum number of archives to use (set N=0 to use all available files; default=200).", default=200, required=False)
-parser.add_argument("--parfile", type=str, help="Specify the path to timing model (default: ./timing_sources/<psr_id>/pulsar.par).", default=None, required=False)
+parser.add_argument("--parfile", type=str, help=f"Specify the path to timing model (default: {sources.paths.source_dir}/<psr_id>/pulsar.par).", default=None, required=False)
 parser.add_argument("--ignore-subints", type=str, help="Subint indices to ignore for alias factor calculation (e.g., 0,1,2).", default=None, required=False)
 parser.add_argument("--n-subints", type=int, help="Binsize for alias factor calculation.", default=8, required=False)
 parser.add_argument("--n-bins", type=int, help="Number of bins for alias factor calculation.", default=256, required=False)
@@ -50,8 +45,10 @@ parser.add_argument("--no-commit", action="store_true", help="Do not commit chan
 parser.add_argument("--no-beep", action="store_true", help="Do not beep when the process is finished.", required=False, default=False)
 args = parser.parse_args()
 
-# Get the path to the source database
-db_path = f"{TIMING_SOURCES_PATH}/{args.psr}/champss_timing.sqlite3.db"
+# Get the timing source
+if args.psr not in sources:
+    raise ValueError(f"Pulsar directory not found: {sources.get_psrdir_path(args.psr)}")
+source = sources.load(args.psr)
 
 
 ##################################################
@@ -78,7 +75,7 @@ if args.mjd_range is not None:
 # Print dealias histories
 if args.show_history:
     # Fetech history
-    with database(db_path, readonly=True) as db_hdl:
+    with source.database(readonly=True) as db_hdl:
         dealias_histories = db_hdl.get_all_dealias_history()
 
     # Format dealias history
@@ -127,16 +124,14 @@ logger.info(f"MJD range: {mjd_range}")
 logger.debug(f"Processing pulsar {args.psr}")
 
 # Get psrdir
-psrdir = f"./{TIMING_SOURCES_PATH}/{args.psr}"
+psrdir = source.psrdir
 logger.info(f"PsrDir: {psrdir}")
-if not os.path.exists(psrdir):
-    raise ValueError(f"Pulsar directory not found: {psrdir}")
 
 # Get parfile
 if args.parfile is not None:
     parfile = args.parfile
 else:
-    parfile = f"./{TIMING_SOURCES_PATH}/{args.psr}/pulsar.par"
+    parfile = source.paths.parfile
 
 #  determine range of mjds
 if mjd_range == []:
@@ -148,7 +143,7 @@ if not os.path.exists(parfile):
     raise ValueError(f"Parfile not found for pulsar {args.psr}")
 
 # Compute the desired number of archives required
-min_obs_by_rcvr = estimate_minimal_obs_for_subint_snr_from_database(db_path, args.n_subints, args.subint_snr)
+min_obs_by_rcvr = estimate_minimal_obs_for_subint_snr_from_database(source.paths.db, args.n_subints, args.subint_snr)
 
 
 ##################################################
@@ -230,14 +225,14 @@ for ar in ar_list:
 
 # Find alias
 with Dealiasing(
-    psrdir=f"./{TIMING_SOURCES_PATH}/{args.psr}", 
+    psrdir=psrdir, 
     ar_list=ar_list, 
     parfile=parfile, 
     n_subints=args.n_subints, 
     n_bins=args.n_bins, 
     n_freqs=args.n_freqs, 
-    jumps=JUMPS, 
-    workspace=TEMPDIR, 
+    jumps=source.jumps_dict(), 
+    workspace=sources.paths.workspace, 
     ncpus=args.ncpus, 
     logger=logger.copy()
 ) as adg:

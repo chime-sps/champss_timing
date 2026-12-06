@@ -1,14 +1,10 @@
 import argparse
 import json
-from backend.datastores import database, tmg_master
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from cli.pintk import PintkUtils
 
-# Define
-TIMING_SOURCES_PATH = "./timing_sources"
-
-# Load configuration
-cli_config = CLIConfig(load_error=False)
+# Load timing sources
+sources = TimingSources(load_error=False)
 
 # Parse arguments
 parser = argparse.ArgumentParser(description="PINTK Utility for CHAMPS Timing Data")
@@ -21,9 +17,9 @@ parser.add_argument("--dealiased-par", action="store_true", default=False, help=
 parser.add_argument("--no-pintk", action="store_true", help="Do not run pintk after generating files")
 args = parser.parse_args()
 
-psrdir = f"./{TIMING_SOURCES_PATH}/{args.psr}"
-with database.database(f"{psrdir}/champss_timing.sqlite3.db", readonly=True) as db_hdl:
-    pintk_utils = PintkUtils(psrdir, db_hdl)
+source = sources.load(args.psr)
+with source.database(readonly=True) as db_hdl:
+    pintk_utils = PintkUtils(source, db_hdl)
 
     parfile_path = f"{args.output_dir}/{args.psr}.par"
     timfile_path = f"{args.output_dir}/{args.psr}.tim"

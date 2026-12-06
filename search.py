@@ -1,12 +1,9 @@
 import argparse
-from cli.config import CLIConfig
+from cli.source import TimingSources
 from cli.search import CLIInitialTimingSolutionSearch
 
-# Define
-TIMING_SOURCES_PATH = "./timing_sources"
-
-# Load configuration
-cli_config = CLIConfig(load_error=False)
+# Load timing sources
+sources = TimingSources(load_error=False)
 
 # Parse arguments
 parser = argparse.ArgumentParser(description="Search for initial timing solutions given a coarse spindown measurement. Either provide model parameters or a parfile. ")
@@ -19,7 +16,7 @@ parser.add_argument("--f1", required=False, default=0.0, help="Spin-down rate of
 parser.add_argument("--pepoch", required=False, default=None, help="Reference epoch of the pulsar in MJD (optional)")
 parser.add_argument("--psr", required=False, default=None, help="Pulsar name (e.g., J1234+5678) (optional)")
 parser.add_argument("--parfile", required=False, default=None, help="Parfile containing pulsar parameters (optional; ignore parameter inputs if provided)")
-parser.add_argument("--output", required=False, default=None, help=f"Output directory for generated diagnostics, parfile, and stacked profile (default: ./{TIMING_SOURCES_PATH}/<psrname>)")
+parser.add_argument("--output", required=False, default=None, help=f"Output directory for generated diagnostics, parfile, and stacked profile (default: {sources.paths.source_dir}/<psrname>)")
 parser.add_argument("--max-n-obs", "-N", required=False, default=30, type=int, help=f"Maximum number of observations to use in the search (default: 30)")
 parser.add_argument("--max-duty-cycle", required=False, default=None, type=float, help=f"Maximum duty cycle of the pulsar profile (default: None)")
 parser.add_argument("--fine", required=False, action="store_true", help="Search finely around the initial guess (useful when the initial guess is close to the true solution)")
@@ -55,7 +52,7 @@ if args.output is None:
     if args.psr is None:
         args.psr = cli_search.optimizer.model.PSR.value
 
-    args.output = f"{TIMING_SOURCES_PATH}/{args.psr}"
+    args.output = sources.get_psrdir_path(args.psr)
 
 # Set flag for generated pulsar name
 generated_psrname = False

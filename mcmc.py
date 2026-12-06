@@ -1,6 +1,7 @@
 import argparse
 import traceback
 from cli.mcmc import CLIMCMCFitter
+from cli.source import TimingSources
 from backend.utils.logger import logger
 
 # Initialize parser
@@ -54,13 +55,15 @@ logger.info(f"Number of CPUs to use: {args.ncpus}")
 
 # Start MCMC fitting
 try:
+    sources = TimingSources(load_error=False)
     with CLIMCMCFitter(
-        psr=args.psr, 
+        source=sources.load(args.psr), 
         output=args.output, 
         nwalkers=args.nwalkers,
         nsteps=args.nsteps,
         ncpus=args.ncpus, 
-        logger = logger.copy()
+        logger = logger.copy(),
+        tmpdir=sources.paths.workspace
     ) as fitter:
         fitter.fit()
 except Exception as e:

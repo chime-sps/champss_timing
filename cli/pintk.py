@@ -2,8 +2,8 @@ import subprocess
 from backend.datastores.database import database
 
 class PintkUtils:
-    def __init__(self, psrdir, sourcedb):
-        self.psrdir = psrdir
+    def __init__(self, source, sourcedb):
+        self.source = source
         self.sourcedb = sourcedb
 
     def create_parfile(self, initial=False, dealiased=False, par_mjd=None):
@@ -11,11 +11,11 @@ class PintkUtils:
             raise ValueError("Cannot use both initial and dealiased parfiles at the same time or with par_mjd specified.")
 
         if initial:
-            with open(f"{self.psrdir}/parfile_bak/initial_parfile.bak", 'r') as f:
+            with open(self.source.paths.parfile_initial, 'r') as f:
                 return f.read()
 
         if dealiased:
-            with open(f"{self.psrdir}/dealiasing/dealiased.par", 'r') as f:
+            with open(self.source.paths.dealiased_parfile, 'r') as f:
                 return f.read()
 
         if par_mjd is not None:

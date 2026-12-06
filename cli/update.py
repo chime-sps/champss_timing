@@ -1,12 +1,10 @@
 import os
 
 from backend.updater import TimingSourceUpdater
-from backend.datastores.tmg_master import tmg_master
 from backend.datastores.database import database
 from backend.pipecore.config import load_parfile
 from backend.utils.logger import logger
 from backend.utils.utils import utils
-from cli.source import load_timing_source
 
 def get_recorded_template_and_initial_parfile(source, logger):
     """Get the template md5 and the initial parfile's text and md5 recorded in the database."""
@@ -46,25 +44,18 @@ def is_initial_parfile_changed(source, recorded, logger):
     return recorded["initial_parfile"]["text"] != load_parfile(source.paths.parfile_initial)["text"]
 
 class CLITimingSourceUpdater(TimingSourceUpdater):
-    def __init__(self, parfile, template, keep_parfile, sourcedir, psr, master_db_path, backends, logger=logger(), **kwargs):
+    def __init__(self, source, parfile, template, keep_parfile, logger=logger(), **kwargs):
         """
         A wrapper function to initialize timing source updater from CLI.
 
         Parameters:
+        - source: Timing source with its observations (e.g., TimingSources.load(psr, with_data=True)).
         - parfile: Path to the initial parfile.
         - template: Path to the template file.
         - keep_parfile: Whether to keep the current parfile (pulsar.par) unchanged if the initial parfile is updated.
-        - sourcedir: Directory containing the timing source.
-        - psr: Pulsar name.
-        - master_db_path: Path to the master database.
-        - backends: Dictionary of backends with their labels and jumps.
         - logger: Logger instance (default: logger()).
         - kwargs: Additional arguments for the TimingSourceUpdater.
         """
-
-        # Get source
-        with tmg_master(master_db_path, readonly=True) as tm_hdl:
-            source, _ = load_timing_source(tm_hdl, sourcedir, psr, backends, logger=logger.copy())
 
         # Get recorded info for the template and initial parfile from database
         # Here we save it to self since get_initial_parfile_diff reuses it

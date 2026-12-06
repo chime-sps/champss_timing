@@ -1,15 +1,10 @@
 import os
 import argparse
-from cli.config import CLIConfig
-from backend.datastores import tmg_master
+from cli.source import TimingSources
 from backend.tools.stacking import Stacking
 
-# Define
-TIMING_SOURCES_PATH = "./timing_sources"
-MASTER_DB_PATH = TIMING_SOURCES_PATH + "/TMGMaster.sqlite3.db"
-
-# Load configuration
-cli_config = CLIConfig(load_error=False)
+# Load timing sources
+sources = TimingSources(load_error=False)
 
 # Parse arg
 parser = argparse.ArgumentParser(description="Stack data from multiple observations.")
@@ -37,7 +32,7 @@ output_args.add_argument("--drop-partial-subints", action="store_true", default=
 output_args.add_argument("--plot", action="store_true", default=False, help="Plot the stacked data to output filename with .png extension.")
 
 other_args = parser.add_argument_group("Other")
-other_args.add_argument("--tmpdir", type=str, required=False, default="./__champss_timing__workspace/__stack_utils_workspaces", help="Temporary directory to use during stacking (default: ./__champss_timing__workspace/__stack_utils_workspaces).")
+other_args.add_argument("--tmpdir", type=str, required=False, default=sources.paths.workspace, help=f"Temporary directory to use during stacking (default: {sources.paths.workspace}).")
 args = parser.parse_args()
 
 # Sanity check
@@ -46,10 +41,10 @@ if args.output_format is not None and args.output_format not in ["npz", "pkl", "
 
 # Get parfile
 if args.parfile is None:
-    args.parfile = f"./{TIMING_SOURCES_PATH}/{args.psr}/pulsar.par"
+    args.parfile = sources.load(args.psr).paths.parfile
 
 # Get files to stack
-with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tmgm:
+with sources.masterdb(readonly=True) as tmgm:
     data = tmgm.get_raw_data(psr_id=args.psr, backend=args.backend)
     if data is None or len(data) == 0:
         raise ValueError(f"No data found for pulsar {args.psr} in master database.")
@@ -81,9 +76,8 @@ with tmg_master.tmg_master(MASTER_DB_PATH, readonly=True) as tmgm:
 
 # Load jump parameters
 jumps = {}
-config = cli_config.get_config()
-for bknd in config['backends']:
-    jumps[bknd] = config['backends'][bknd]['jump']
+for bknd in sources.backends:
+    jumps[bknd] = sources.backends[bknd]['jump']
 
 # Print info
 print(f"Stacking data for pulsar: {args.psr} (using data from backend: {args.backend})")

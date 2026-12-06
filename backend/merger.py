@@ -8,7 +8,7 @@ from backend.utils.utils import utils
 from backend.utils.logger import logger
 
 class TimingModelMerger:
-    def __init__(self, timing_source, parfile, from_mjd=None, merge_source=None, ncpus=1, run_checkers=True, run_dealiasing=True, logger=logger()):
+    def __init__(self, timing_source, parfile, from_mjd=None, merge_source=None, ncpus=1, run_checkers=True, run_dealiasing=True, workspace_root="./__champss_timing__workspace", logger=logger()):
         """
         Merge a timing model (e.g., a dealiased solution) into a timing source with the following steps: 
         - remove the timing info that will be redone (after from_mjd if specified; otherwise the latest timing info)
@@ -23,6 +23,7 @@ class TimingModelMerger:
         - ncpus: Number of CPUs to use for rerunning the timing.
         - run_checkers: Whether to run timing checkers after merging.
         - run_dealiasing: Whether to run dealiasing after merging.
+        - workspace_root: Root directory for temporary files.
         - logger: Logger instance for logging messages.
         """
 
@@ -33,6 +34,7 @@ class TimingModelMerger:
         self.ncpus = ncpus
         self.run_checkers = run_checkers
         self.run_dealiasing = run_dealiasing
+        self.workspace_root = workspace_root
         self.logger = logger
 
         # Check if the timing source is valid
@@ -127,6 +129,7 @@ class TimingModelMerger:
                     run_dealiasing=self.run_dealiasing,
                     logger=self.logger.copy(),
                     n_pools=self.ncpus,
+                    workspace_root=self.workspace_root,
                     update_notes=notes_payload,
                     update_remark="TIMING_MODEL_MERGED"
             ) as ctim:

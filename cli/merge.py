@@ -1,11 +1,9 @@
 import os
 
 from backend.merger import TimingModelMerger
-from backend.datastores.tmg_master import tmg_master
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 from backend.pipecore.config import load_parfile
-from cli.source import load_timing_source
 
 def get_finish(parfile):
     """Get FINISH from a parfile (None if not found or the parfile does not exist)."""
@@ -22,28 +20,24 @@ def get_finish(parfile):
     return None
 
 class CLITimingModelMerger(TimingModelMerger):
-    def __init__(self, sourcedir, parfile, from_mjd, use_finish, psr, master_db_path, backends, logger=logger(), **kwargs):
+    def __init__(self, source, parfile, from_mjd, use_finish, logger=logger(), **kwargs):
         """
         A wrapper function to initialize timing model merger from CLI.
 
         Parameters:
-        - sourcedir: Directory containing the timing source.
+        - source: Timing source with its observations (e.g., TimingSources.load(psr, with_data=True)).
         - parfile: Timing model to merge.
         - from_mjd: Remove the timing info on or after this MJD (i.e., >= from_mjd).
         - use_finish: Use FINISH in the parfile as from_mjd if from_mjd is not given.
-        - psr: Pulsar name.
-        - master_db_path: Path to the master database.
-        - backends: Dictionary of backends with their labels and jumps.
         - logger: Logger instance (default: logger()).
         - kwargs: Additional arguments for the TimingModelMerger.
         """
 
-        with tmg_master(master_db_path, readonly=True) as tm_hdl:
-            source, _ = load_timing_source(tm_hdl, sourcedir, psr, backends, logger=logger.copy())
-
         # Read mjd from the parfile if use_finish is specified
         if use_finish:
             # Read FINISH line from the parfile
+            if not os.path.isfile(parfile):
+                raise FileNotFoundError(f"Parfile '{parfile}' does not exist.")
             finish = get_finish(parfile)
 
             if finish is not None:

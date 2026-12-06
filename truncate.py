@@ -2,16 +2,16 @@ import time
 import datetime
 import os
 import shutil
-import glob
 import argparse
 import traceback
 from astropy.time import Time
 from backend.datastores.database import database
 from backend.utils.utils import utils
+from cli.source import TimingSources
 
 # Initialize parameters
-psrbasedir = "./timing_sources"
-pulsars = [v.split("/")[-1] for v in glob.glob(psrbasedir + "/*")]
+sources = TimingSources(load_error=False)
+pulsars = sources.list()
 
 # Define arguments
 parser = argparse.ArgumentParser(description="Truncate timing info for CHAMPSS Timing Pipeline. ")
@@ -40,7 +40,7 @@ for name in ("mjd", "days", "l", "n"):
 # Get pulsars
 if args.psr is None:
     # Show warning if no pulsar name is provided (so that all pulsars will be truncated)
-    utils.print_warning(f"WARNING: No pulsar name provided. Will truncate all pulsars in {psrbasedir}")
+    utils.print_warning(f"WARNING: No pulsar name provided. Will truncate all pulsars in {sources.paths.source_dir}")
     for i in range(5):
         print(f"Press Ctrl+C to cancel or wait {5-i} seconds to continue...", end="\r")
         time.sleep(1)
@@ -80,10 +80,15 @@ else:
 
 # Loop through each pulsar and perform the operations
 for pulsar in pulsars:
-    db_path = f"./timing_sources/{pulsar}/champss_timing.sqlite3.db"
-    parfile_bak_path = f"./timing_sources/{pulsar}/parfile_bak/initial_parfile.bak"
-    parfile_path = f"./timing_sources/{pulsar}/pulsar.par"
-    ar_cache_path = f"./timing_sources/{pulsar}/__champss_archive_cache__"
+    if pulsar not in sources:
+        print(f"Skipping truncation for {pulsar}. Pulsar directory does not exist.")
+        continue
+
+    source = sources.load(pulsar)
+    db_path = source.paths.db
+    parfile_bak_path = source.paths.parfile_initial
+    parfile_path = source.paths.parfile
+    ar_cache_path = source.paths.archive_cache
 
     try:
         # Truncate timing info
@@ -184,8 +189,8 @@ for pulsar in pulsars:
                 print("Done")
 
             print(f"Finished truncation for {pulsar}")
+        else:
+            print(f"Skipping truncation for {pulsar}. Database does not exist.")
     except Exception as e:
         traceback.print_exc()
         print(f"An error occurred while truncating timing info for {pulsar}: {e}")
-    else:
-        print(f"Skipping truncation for {pulsar}. Database does not exist.")

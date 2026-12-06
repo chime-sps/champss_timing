@@ -19,7 +19,7 @@ from .utils.logger import logger
 from .utils.utils import utils
 
 class TimingPipeline:
-    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, update_notes=None, update_remark="TIMING_SOURCE_UPDATED", logger=logger()):
+    def __init__(self, source, run_checkers=True, run_dealiasing=True, timing_mode="opd", n_pools=4, workspace_cleanup=True, workspace_root="./__champss_timing__workspace", update_notes=None, update_remark="TIMING_SOURCE_UPDATED", logger=logger()):
         """
         CHAMPSS timing pipeline
 
@@ -35,6 +35,8 @@ class TimingPipeline:
             Number of pools to be used for multiprocessing
         workspace_cleanup : bool
             Clean up workspace after timing
+        workspace_root : str
+            Root directory for temporary files (overridden by $SLURM_TMPDIR if available)
         update_notes : dict
             Notes of a timing source update, attached to the next timing info (with update_remark)
         update_remark : str
@@ -67,7 +69,7 @@ class TimingPipeline:
         # Settings
         self.n_pools = n_pools
         self.logger = logger
-        self.workspace_root = "./__champss_timing__workspace"
+        self.workspace_root = workspace_root
         self.tempfolder = "auto"
         self.workspace_cleanup = workspace_cleanup
         self.timing_mode = timing_mode

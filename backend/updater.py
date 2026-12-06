@@ -11,7 +11,7 @@ from backend.utils.utils import utils
 from backend.utils.logger import logger
 
 class TimingSourceUpdater:
-    def __init__(self, timing_source, parfile, template, keep_parfile=False, allow_missing=False, ncpus=1, run_checkers=True, run_dealiasing=True, logger=logger()):
+    def __init__(self, timing_source, parfile, template, keep_parfile=False, allow_missing=False, ncpus=1, run_checkers=True, run_dealiasing=True, workspace_root="./__champss_timing__workspace", logger=logger()):
         self.source = timing_source
         self.parfile = parfile
         self.template = template
@@ -20,6 +20,7 @@ class TimingSourceUpdater:
         self.ncpus = ncpus
         self.run_checkers = run_checkers
         self.run_dealiasing = run_dealiasing
+        self.workspace_root = workspace_root
         self.logger = logger
 
         # Check the timing source
@@ -214,6 +215,7 @@ class TimingSourceUpdater:
                 run_dealiasing=self.run_dealiasing,
                 logger=self.logger.copy(),
                 n_pools=self.ncpus,
+                workspace_root=self.workspace_root,
                 update_notes=update_notes
         ) as ctim:
             return ctim.run()["n_timed"]
