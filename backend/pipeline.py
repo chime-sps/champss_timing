@@ -100,6 +100,8 @@ class TimingPipeline:
         self.timing_config = {}
 
     def initialize(self):
+        """Initialize the timing pipeline."""
+
         # Print git version
         self.logger.success(f"CHAMPSS Timing Pipeline ({utils.get_version_hash()})")
 
@@ -174,8 +176,10 @@ class TimingPipeline:
         self.archives = archives_
 
     def run(self):
+        """Run the timing pipeline."""
+
         # Record md5 of the initial parfile if not recorded yet (for backward compatibility from previous pipeline versions)
-        self.db_record_initial_parfile()
+        self.write_initial_parfile_to_db()
 
         # Preprocess all untimed archives and extract TOAs before timing
         self.preprocess()
@@ -250,6 +254,8 @@ class TimingPipeline:
         return {"n_timed": n_timed}
     
     def timing(self):
+        """Main loop for timing analysis."""
+
         self.logger.level_up()
         self.logger.debug("Starting timing... ")
         # Get last timing info
@@ -259,26 +265,35 @@ class TimingPipeline:
         mjds = []
         archives = []
         if last_timing_info["timestamp"] == 0:
+            # Start timing from scratch
             self.logger.info("No timing info found, starting from scratch. ")
+            
+            # Get the number of initial TOAs to start with
             n_initial_toas = self.timing_config["settings"]["n_initial_toas"]
             if not isinstance(n_initial_toas, int) or n_initial_toas < 2:
                 self.logger.error(f"Invalid n_initial_toas ({n_initial_toas}) in the config file. It must be an integer >= 2. ")
                 return {"status": "error"}
+
+            # Select the initial set of archives
             self.logger.info(f"Starting timing with the first {n_initial_toas} observations. ")
             mjds = list(self.archives.keys())[0:n_initial_toas]
-            # mjds = self.get_densiest_mjds(list(self.archives.keys()))
             archives = [self.archives[mjd] for mjd in mjds]
+            
+            # Start with a simple model
             fit_params = ["F0"]
             potential_fit_params = []
 
             # Create initial parfile
             if os.path.isfile(self.source.paths.parfile_initial):
+                # Check if the initial parfile matches the current timing model if exists
                 if open(self.source.paths.parfile_initial).read() != open(self.source.paths.parfile).read():
                     raise Exception(f"Initial parfile {self.source.paths.parfile_initial} exists and does not match the current timing model. Please remove the file or update the file to match the current timing model. ")
             else:
+                # Write the initial parfile
                 shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
-                self.db_record_initial_parfile(overwrite=True)
+                self.write_initial_parfile_to_db(overwrite=True)
         else:
+            # Continue timing from the last known state
             self.logger.info(f"Last timing info found: ")
             self.logger.data("Timestamp", last_timing_info["timestamp"])
             self.logger.data("n_obs", len(last_timing_info["files"]))
@@ -287,10 +302,10 @@ class TimingPipeline:
             self.logger.data("chi2", last_timing_info["chi2"])
             self.logger.data("chi2_reduced", last_timing_info["chi2_reduced"])
 
-            # find last mjd
+            # Find the last mjd that was processed
             last_mjd = max(last_timing_info["obs_mjds"]) 
 
-            # find the index of the next mjd to process
+            # Find the index of the next mjd to process (i.e., what to process in this iteration)
             mjds = []
             archives = []
             for idx, mjd in enumerate(list(self.archives.keys())): 
@@ -298,45 +313,33 @@ class TimingPipeline:
                     mjds = list(self.archives.keys())[0:idx+1]
                     archives = [self.archives[i] for i in mjds]
                     break
-            
+
+            # Check if there's any new files to process
             if mjds == [] or archives == []:
+                # Check if the count of processed MJDs matches the total number of archives
                 if len(last_timing_info["obs_mjds"]) != len(self.archives):
+                    # Get a list of missing mjds (i.e., MJDs that exist in the archives but have not been processed)
                     missing_mjds = []
                     for mjd in self.archives:
                         if mjd not in last_timing_info["obs_mjds"]:
                             missing_mjds.append(mjd)
+
                     self.logger.warning(f"No additional file since the last timing. However, not all files are processed. ")
                     self.logger.warning(f"This warning may be fixed by the next timing. ")
                     self.logger.warning(f"If this warning presists, restart timing for this source from scratch may fix the issue. ")
                     self.logger.warning(f"Missing MJDs: {missing_mjds}")
+
                 return {"status": "no_files"}
 
-            # The method below may not work properly with plotting and not very useful in current implementation (since we run timing every day)
-            # # find the nearest mjd to the last mjd
-            # mjds = last_timing_info["obs_mjds"] + [self.get_nearest_mjd(list(self.archives.keys()), last_timing_info["obs_mjds"])]
-            # archives = [self.archives[i] for i in mjds]
-            # # check whether there are more files to process
-            # if len(last_timing_info["obs_mjds"]) == len(self.archives):
-            #     return {"status": "no_files"}
-
-            # get the fit_params
-            # fit_params = last_timing_info["unfreeze_params"]
-            # potential_fit_params = []
-            # n_days_to_fit = max(mjds) - min(mjds)
-            # for this_param_id, this_param_config in self.timing_config["params"].items():
-            #     # if(this_param_config["min_days"] <= n_days_to_fit and this_param_config["max_days"] > n_days_to_fit):
-            #     if(this_param_config["min_days"] <= n_days_to_fit):
-            #         if(this_param_id not in fit_params):
-            #             potential_fit_params.append(this_param_id)
-            #             # fit_params.append(this_param_id)
-            #             # break # one param a time
+            # Get the parameters to fit as well as what could be fitted based on the timing baseline
             fit_params, potential_fit_params = self.get_fit_parameters(last_timing_info, n_days_to_fit=max(mjds) - min(mjds))
 
+            # Check if there are any fit parameters to work with
             if len(fit_params) == 0:
                 self.logger.error(f"No enough data to fit. ")
                 return {"status": "error"} 
 
-        # Check timing mode
+        # Select the archives to process
         ar_list = self.select_archives(archives)
 
         # # Check if mcmc report is needed
@@ -358,7 +361,7 @@ class TimingPipeline:
         try:
             # Skip archives without TOAs (i.e., failed in preprocessing)
             # ^ they will be retried in the next run until they are marked as corrupted in masterdb
-            ar_list_untimed = self.db_get_untimed_archives(ar_list)
+            ar_list_untimed = self.get_untimed_archives(ar_list)
 
             if len(ar_list_untimed) > 0:
                 self.logger.warning("The following archives will be skipped due to missing TOAs:")
@@ -417,7 +420,7 @@ class TimingPipeline:
                 # Create new timfile from database and overwrite the one in the workspace
                 self.logger.debug(f" > Creating timfile")
                 open(f"{tim.workspace}/pulsar.tim", "w").write(
-                    self.db_create_timfile(ar_list_filtered["good"])
+                    self.db_hdl.create_timfile(ar_list=ar_list_filtered["good"])
                 )
 
                 # Run timing from PINT
@@ -428,7 +431,7 @@ class TimingPipeline:
                 
                 # Insert timing info
                 self.logger.debug(f"Saving timing info to database")
-                self.db_insert_timing_info(ar_list_filtered, mjds, tim.pint)
+                self.commit_timing_info(ar_list_filtered, mjds, tim.pint)
 
                 # Backup old timing model
                 backup_filename = f"{self.source.paths.parfile_bakdir}/parfile__{time.strftime('%Y_%m_%d__%H_%M_%S', time.gmtime(last_timing_info['timestamp']))}.bak"
@@ -456,32 +459,19 @@ class TimingPipeline:
 
         return {"status": "success"}
 
-    def select_archives(self, archives):
-        ar_list = []
-        if self.timing_mode == "opd":
-            for i, ar_info in enumerate(archives):
-                ar_list.append(ar_info[0])
-                self.logger.debug(f"OPD: MJD{ar_info[0]['mjd']} -> {ar_info[0]['label']} ({utils.get_archive_id(ar_info[0]['path'])})")
-        elif self.timing_mode == "mpd":
-            for ar_info in archives:
-                ar_list += ar_info
-        else:
-            raise ValueError("Invalid timing mode. ")
-
-        return ar_list
-
-    def db_record_initial_parfile(self, overwrite=False):
-        # Record the initial parfile's text and md5 in database to keep track of the changes to the file
-        if not os.path.isfile(self.source.paths.parfile_initial):
-            return
-
-        if overwrite or "text" not in self.db_hdl.get_all_config().get("__initial_parfile", {}):
-            self.db_hdl.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
-            self.logger.debug(f"Recorded the initial parfile in database ({self.source.paths.parfile_initial})")
-
     def preprocess(self):
+        """
+        Preprocess the untimed archives by dedispersing and generating TOAs.
+
+        This method will:
+        1. Identify untimed archives.
+        2. Create an initial parfile if it does not exist.
+        3. Run the preprocessing pipeline.
+        4. Save the resulting TOAs to the timing database.
+        """
+
         # Get all archives that do not have any toas in the database
-        ar_list_untimed = self.db_get_untimed_archives(self.select_archives(list(self.archives.values())))
+        ar_list_untimed = self.get_untimed_archives(self.select_archives(list(self.archives.values())))
         if len(ar_list_untimed) == 0:
             self.logger.debug("No untimed archive to preprocess. ")
             return
@@ -489,7 +479,7 @@ class TimingPipeline:
         # Create initial parfile as needed (used for dedispersion)
         if not os.path.isfile(self.source.paths.parfile_initial):
             shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
-            self.db_record_initial_parfile(overwrite=True)
+            self.write_initial_parfile_to_db(overwrite=True)
 
         self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
         with preprocessing(
@@ -509,9 +499,9 @@ class TimingPipeline:
             # Save TOAs to timing database
             self.logger.debug(f"Saving TOAs -> database")
             for this_res in prep_res["done"]:
-                if(self.db_insert_timfile(this_res["tim"], ar_list_untimed) == 0):
+                if(self.commit_toas(this_res["tim"], ar_list_untimed) == 0):
                     self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
-                    self.db_insert_invalid_toa(this_res["ar"]["path"])
+                    self.commit_toas_placeholder(this_res["ar"]["path"])
 
         # Log failed archives (no placeholder so that they will be retried in the next run)
         if len(prep_res["failed"]) > 0:
@@ -521,7 +511,51 @@ class TimingPipeline:
 
         self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives. ")
 
-    def db_insert_timing_info(self, ar_list_filtered, mjds, pint):
+
+    ##################################################
+    # Database shortcuts
+    ##################################################
+    
+    def get_untimed_archives(self, ar_list):
+        untimed_archives = []
+
+        for ar_info in ar_list:
+            if not self.db_hdl.check_toa_exists(utils.get_archive_id(ar_info["path"])):
+                untimed_archives.append(ar_info)
+
+        return untimed_archives
+
+    def write_initial_parfile_to_db(self, overwrite=False):
+        """
+        Record the initial parfile's text and md5 in the database to keep track of the changes to the file.
+
+        Parameters
+        ----------
+        overwrite : bool, optional
+            Whether to overwrite the existing record in the database, by default False.
+        """
+
+        if not os.path.isfile(self.source.paths.parfile_initial):
+            return
+
+        if overwrite or "text" not in self.db_hdl.get_all_config().get("__initial_parfile", {}):
+            self.db_hdl.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
+            self.logger.debug(f"Recorded the initial parfile in database ({self.source.paths.parfile_initial})")
+
+    def commit_timing_info(self, ar_list_filtered, mjds, pint):
+        """
+        Insert timing information into the database.
+
+        Parameters
+        ----------
+        ar_list_filtered : list
+            List of filtered archives.
+        mjds : array-like
+            Array of Modified Julian Dates corresponding to the TOAs.
+        pint : object
+            PINT timing object containing the fit results and residuals.
+        """
+
         # Get PINT objects
         pint_f = pint.f
         pint_t_mask = pint.t_mask
@@ -595,10 +629,28 @@ class TimingPipeline:
             notes = notes
         )
     
-    def db_insert_timfile(self, timfile, ar_list):
+    def commit_toas(self, timfile, ar_list):
+        """
+        Insert TOAs from a .tim file into the database.
+
+        Parameters
+        ----------
+        timfile : str
+            Path to the .tim file.
+        ar_list : list
+            List of archive information.
+
+        Returns
+        -------
+        n_inserted : int
+            Number of TOAs successfully inserted into the database.
+        """
+
         n_inserted = 0
         timfile = open(timfile, "r").read()
 
+        # Parse all TOAs first, so that nothing is written to the database if the .tim file is unexpected
+        toas = []
         for this_toa in timfile.split("\n"):
             if "FORMAT 1" in this_toa or len(this_toa.strip()) == 0:
                 continue
@@ -609,8 +661,20 @@ class TimingPipeline:
                     splitted.append(this_param)
                     
             if(len(splitted) != 5):
-                raise Exception("Unexpected .tim file format", this_param)
+                raise Exception(f"Unexpected .tim file format: {this_toa}")
 
+            toas.append((this_toa, splitted))
+
+        # Sanity check: one TOA per archive (i.e., by the design of the pipeline)
+        n_toas_by_archive = {}
+        for _, splitted in toas:
+            archive_id = utils.get_archive_id(splitted[0])
+            n_toas_by_archive[archive_id] = n_toas_by_archive.get(archive_id, 0) + 1
+        for archive_id, n_toas in n_toas_by_archive.items():
+            if n_toas > 1:
+                raise Exception(f"Archive {archive_id} produced {n_toas} TOAs; only one TOA per archive is supported. ")
+
+        for this_toa, splitted in toas:
             ar_info = {}
             for ar_info_ in ar_list:
                 if utils.get_archive_id(ar_info_["path"]) == utils.get_archive_id(splitted[0]):
@@ -643,20 +707,17 @@ class TimingPipeline:
             n_inserted += 1
 
         return n_inserted
-
-    # def db_insert_archive_info(self, archive):
-    #     archive_hdl = ArchiveReader(archive)
-
-    #     print(f"  [Archive] {archive} -> database")
-    #     self.db_hdl.insert_archive_info(
-    #         filename = utils.get_archive_id(archive), 
-    #         psr_amps = archive_hdl.get_amps(), 
-    #         psr_snr = archive_hdl.get_snr(), 
-    #         notes = {}
-    #     )
-
         
-    def db_insert_invalid_toa(self, archive):
+    def commit_toas_placeholder(self, archive):
+        """
+        Insert an invalid TOA record for the given archive into the database.
+
+        Parameters
+        ----------
+        archive : str
+            Path to the archive file.
+        """
+
         self.db_hdl.insert_toa(
             filename = utils.get_archive_id(archive), # set only the filename as the index, otherwise the ws id will be different...
             freq = 0, 
@@ -666,73 +727,60 @@ class TimingPipeline:
             raw_tim = "", 
             notes = {"remark": "INVALID_TOA"}
         )
-    
-    # def db_check_valid_toa(self, archive):
-    #     toa = self.db_hdl.get_toa_by_filename(utils.get_archive_id(archive))
 
-    #     if "remark" in toa["notes"]:
-    #         if toa["notes"]["remark"] == "INVALID_TOA":
-    #             return False
-            
-    #     return True
-    
-    def db_create_timfile(self, ar_list):
-        return self.db_hdl.create_timfile(ar_list=ar_list)
-        # timfile = ""
 
-        # for ar_info in ar_list:
-        #     this_toa = self.db_hdl.get_toa_by_filename(utils.get_archive_id(ar_info["path"]))
+    ##################################################
+    # Utility functions
+    ##################################################
 
-        #     if(not self.db_check_valid_toa(ar_info["path"])):
-        #         self.logger.warning(f"INVALID_TOA remark was found for {ar_info['path']}. Skipped while creating timfile...", layer=1)
-        #         continue
-
-        #     if(this_toa["timestamp"] == 0 or this_toa["raw_tim"].strip() == ""):
-        #         raise Exception(f"TOA from archive [{ar_info['path']}] does not exist in database. ")
-            
-        #     timfile += this_toa["raw_tim"] + f" -rcvr {this_toa['notes']['rcvr']} " + "\n"
-
-        # return timfile
-    
-    def db_get_untimed_archives(self, ar_list):
-        untimed_archives = []
-
-        # for ar_info in archives:
-        #     for i, this_ar_info in enumerate(ar_info):
-        #         if self.db_hdl.check_toa_exists(utils.get_archive_id(this_ar_info["path"])):
-        #             break
-        #         if i == len(ar_info) - 1:
-        #             # If loop reaches the end, then the archive is untimed since no TOA is found so that no break is called.
-        #             untimed_archives.append(ar_info)
-
-        for ar_info in ar_list:
-            if not self.db_hdl.check_toa_exists(utils.get_archive_id(ar_info["path"])):
-                untimed_archives.append(ar_info)
-
-        return untimed_archives
-
-    def get_densiest_mjds(self, mjds):
-        if len(mjds) <= 5:
-            return mjds
+    def select_archives(self, archives):
+        """
+        Select archives based on the timing mode.
         
-        stds = []
-        for i in range(len(mjds) - 5):
-            stds.append(np.std(mjds[i:i+5]))
-        min_std_i = np.where(stds == np.min(stds))[0][0]
-        return mjds[min_std_i:min_std_i+5]
+        Parameters
+        ----------
+        archives : list
+            List of archive information.
 
-    def get_nearest_mjd(self, mjds, last_mjds):
-        for mjd in last_mjds:
-            if mjd in mjds:
-                # remove the mjd from the list
-                mjds.remove(mjd)
+        Returns
+        -------
+        ar_list : list
+            List of selected archives.
 
-        if len(mjds) == 0:
-            return []
+        """
 
-        return mjds[np.argmin(np.abs(np.array(mjds) - np.mean(last_mjds)))]
+        ar_list = []
+        if self.timing_mode == "opd":
+            for i, ar_info in enumerate(archives):
+                ar_list.append(ar_info[0])
+                self.logger.debug(f"OPD: MJD{ar_info[0]['mjd']} -> {ar_info[0]['label']} ({utils.get_archive_id(ar_info[0]['path'])})")
+        elif self.timing_mode == "mpd":
+            for ar_info in archives:
+                ar_list += ar_info
+        else:
+            raise ValueError("Invalid timing mode. ")
+
+        return ar_list
 
     def get_fit_parameters(self, last_timing_info, n_days_to_fit):
+        """
+        Get the fit parameters based on the last timing information and the number of days to fit.
+        
+        Parameters
+        ----------
+        last_timing_info : dict
+            Dictionary containing the last timing information.
+        n_days_to_fit : int
+            Number of days to fit.
+
+        Returns
+        -------
+        fit_params : list
+            List of fit parameters.
+        potential_fit_params : list
+            List of potential fit parameters that could be fitted based on the timing baseline.
+        """
+
         fit_params = last_timing_info["unfreeze_params"]
         potential_fit_params = []
 
