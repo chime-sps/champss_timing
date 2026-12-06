@@ -9,7 +9,7 @@ import numpy as np
 from .pipecore.timing import timing
 from .pipecore.preprocessing import preprocessing
 from .pipecore.plot import plot
-from .pipecore.config import config, load_parfile
+from .pipecore.config import config, load_parfile, write_parfile
 from .pipecore.checker import checker
 from .pipecore.dealias import dealias
 from .io.archive import ArchiveReader
@@ -72,6 +72,7 @@ class TimingPipeline:
         self.workspace_root = workspace_root
         self.tempfolder = "auto"
         self.workspace_cleanup = workspace_cleanup
+        self.parfile_initial_tmp = None # temporary copy of the initial parfile recorded in database (see export_initial_parfile)
         self.timing_mode = timing_mode
         self.update_notes = update_notes
         self.update_remark = update_remark
@@ -178,8 +179,12 @@ class TimingPipeline:
     def run(self):
         """Run the timing pipeline."""
 
-        # Record md5 of the initial parfile if not recorded yet (for backward compatibility from previous pipeline versions)
-        self.write_initial_parfile_to_db()
+        # Record the initial parfile from the copy on disk if not recorded yet 
+        # ^ for backward compatibility from previous pipeline versions (writing the initial parfile to database was not introduced until pipeline v3)
+        # ^ record_initial_parfile_if_not_recorded only records the initial parfile if it is not yet in the database
+        initial_parfile_path_v2 = os.path.join(self.source.paths.parfile_bakdir, "initial_parfile.bak")
+        if os.path.isfile(initial_parfile_path_v2):
+            self.record_initial_parfile_if_not_recorded(initial_parfile_path_v2)
 
         # Preprocess all untimed archives and extract TOAs before timing
         self.preprocess()
@@ -252,6 +257,58 @@ class TimingPipeline:
             self.logger.save_log(self.source.paths.log)
 
         return {"n_timed": n_timed}
+
+    def preprocess(self):
+        """
+        Preprocess the untimed archives by dedispersing and generating TOAs.
+
+        This method will:
+        1. Identify untimed archives.
+        2. Create an initial parfile if it does not exist.
+        3. Run the preprocessing pipeline.
+        4. Save the resulting TOAs to the timing database.
+        """
+
+        # Get all archives that do not have any toas in the database
+        ar_list_untimed = self.get_untimed_archives(self.select_archives(list(self.archives.values())))
+        if len(ar_list_untimed) == 0:
+            self.logger.debug("No untimed archive to preprocess. ")
+            return
+
+        # Record initial parfile
+        # ^ for new pulsar, no database entry -> record the parfile in place (i.e., pulsar.par)
+        # ^ for existing pulsar, the initial parfile is already in database, so nothing will happen
+        self.record_initial_parfile_if_not_recorded(self.source.paths.parfile)
+
+        self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
+        with preprocessing(
+            ars = ar_list_untimed,
+            std = self.source.paths.template,
+            par_initial = self.export_initial_parfile(),
+            archive_cache = self.archive_cache,
+            dedisperse = True,
+            n_pools = self.n_pools,
+            filters = self.timing_config["settings"]["use_filters"],
+            workspace_cleanup = self.workspace_cleanup,
+            logger = self.logger.copy(),
+            workspace_root = self.workspace_root
+        ) as prep:
+            prep_res = prep.run()
+
+            # Save TOAs to timing database
+            self.logger.debug(f"Saving TOAs -> database")
+            for this_res in prep_res["done"]:
+                if(self.commit_toas(this_res["tim"], ar_list_untimed) == 0):
+                    self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
+                    self.commit_toas_placeholder(this_res["ar"]["path"])
+
+        # Log failed archives (no placeholder so that they will be retried in the next run)
+        if len(prep_res["failed"]) > 0:
+            failed_txt = "\n".join([f"{this_res['ar']['path']}: {this_res['reason']}" for this_res in prep_res["failed"]])
+            self.logger.warning(f"Preprocessing failed for {len(prep_res['failed'])} archives. They will be retried in the next run. ")
+            self.logger.warning(failed_txt, layer=1)
+
+        self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives. ")
     
     def timing(self):
         """Main loop for timing analysis."""
@@ -283,15 +340,15 @@ class TimingPipeline:
             fit_params = ["F0"]
             potential_fit_params = []
 
-            # Create initial parfile
-            if os.path.isfile(self.source.paths.parfile_initial):
-                # Check if the initial parfile matches the current timing model if exists
-                if open(self.source.paths.parfile_initial).read() != open(self.source.paths.parfile).read():
-                    raise Exception(f"Initial parfile {self.source.paths.parfile_initial} exists and does not match the current timing model. Please remove the file or update the file to match the current timing model. ")
-            else:
-                # Write the initial parfile
-                shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
-                self.write_initial_parfile_to_db(overwrite=True)
+            # Get the initial parfile (recorded in preprocess before any TOA is created, so it should always exist here)
+            initial_parfile = self.db_hdl.get_initial_parfile()
+            if initial_parfile is None:
+                raise Exception(f"Initial parfile is not recorded in the database. Please run `python champss_timing update --psr {self.source.psr} --parfile <parfile>` to set it (all observations will be refolded with it). ")
+
+            # Warn if the current timing model differs from the initial parfile (the one used to fold the observations)
+            # Timing starts from the current timing model anyway, but the archives are not refolded with it
+            if initial_parfile["text"] != load_parfile(self.source.paths.parfile)["text"]:
+                self.logger.warning(f"The current timing model ({self.source.paths.parfile}) differs from the initial parfile recorded in the database. Timing will start from the current timing model, but the observations were folded with the initial parfile. If the timing model has changed significantly (e.g., F0 or DM), consider running `python champss_timing update --psr {self.source.psr} --parfile {self.source.paths.parfile}` to refold all observations with it. ")
         else:
             # Continue timing from the last known state
             self.logger.info(f"Last timing info found: ")
@@ -382,7 +439,7 @@ class TimingPipeline:
             self.logger.level_up()
             with timing(
                 par = self.source.paths.parfile,
-                par_initial = self.source.paths.parfile_initial,
+                par_initial = self.export_initial_parfile(),
                 std = self.source.paths.template,
                 jumps = self.toa_jumps,
                 output_dir = self.source.psrdir,
@@ -459,58 +516,6 @@ class TimingPipeline:
 
         return {"status": "success"}
 
-    def preprocess(self):
-        """
-        Preprocess the untimed archives by dedispersing and generating TOAs.
-
-        This method will:
-        1. Identify untimed archives.
-        2. Create an initial parfile if it does not exist.
-        3. Run the preprocessing pipeline.
-        4. Save the resulting TOAs to the timing database.
-        """
-
-        # Get all archives that do not have any toas in the database
-        ar_list_untimed = self.get_untimed_archives(self.select_archives(list(self.archives.values())))
-        if len(ar_list_untimed) == 0:
-            self.logger.debug("No untimed archive to preprocess. ")
-            return
-
-        # Create initial parfile as needed (used for dedispersion)
-        if not os.path.isfile(self.source.paths.parfile_initial):
-            shutil.copy(self.source.paths.parfile, self.source.paths.parfile_initial)
-            self.write_initial_parfile_to_db(overwrite=True)
-
-        self.logger.success(f"Starting preprocessing for {len(ar_list_untimed)} archives. ")
-        with preprocessing(
-            ars = ar_list_untimed,
-            std = self.source.paths.template,
-            par_initial = self.source.paths.parfile_initial,
-            archive_cache = self.archive_cache,
-            dedisperse = True,
-            n_pools = self.n_pools,
-            filters = self.timing_config["settings"]["use_filters"],
-            workspace_cleanup = self.workspace_cleanup,
-            logger = self.logger.copy(),
-            workspace_root = self.workspace_root
-        ) as prep:
-            prep_res = prep.run()
-
-            # Save TOAs to timing database
-            self.logger.debug(f"Saving TOAs -> database")
-            for this_res in prep_res["done"]:
-                if(self.commit_toas(this_res["tim"], ar_list_untimed) == 0):
-                    self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
-                    self.commit_toas_placeholder(this_res["ar"]["path"])
-
-        # Log failed archives (no placeholder so that they will be retried in the next run)
-        if len(prep_res["failed"]) > 0:
-            failed_txt = "\n".join([f"{this_res['ar']['path']}: {this_res['reason']}" for this_res in prep_res["failed"]])
-            self.logger.warning(f"Preprocessing failed for {len(prep_res['failed'])} archives. They will be retried in the next run. ")
-            self.logger.warning(failed_txt, layer=1)
-
-        self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives. ")
-
 
     ##################################################
     # Database shortcuts
@@ -525,22 +530,44 @@ class TimingPipeline:
 
         return untimed_archives
 
-    def write_initial_parfile_to_db(self, overwrite=False):
+    def record_initial_parfile_if_not_recorded(self, parfile):
         """
-        Record the initial parfile's text and md5 in the database to keep track of the changes to the file.
+        Record a parfile as the initial parfile (i.e., the parfile used to dedisperse the archives) in the database ONLY IF NO INITIAL PARFILE IS RECORDED YET.
 
         Parameters
         ----------
-        overwrite : bool, optional
-            Whether to overwrite the existing record in the database, by default False.
+        parfile : str
+            Path to the parfile to record (must exist).
         """
 
-        if not os.path.isfile(self.source.paths.parfile_initial):
+        # Check if the initial parfile is already recorded in the database
+        if self.db_hdl.get_initial_parfile() is not None:
             return
 
-        if overwrite or "text" not in self.db_hdl.get_all_config().get("__initial_parfile", {}):
-            self.db_hdl.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
-            self.logger.debug(f"Recorded the initial parfile in database ({self.source.paths.parfile_initial})")
+        # Record the initial parfile in the database
+        self.db_hdl.set_initial_parfile(load_parfile(parfile))
+        self.logger.debug(f"Recorded the initial parfile in database ({parfile})")
+
+    def export_initial_parfile(self):
+        """
+        Write the initial parfile recorded in the database to a temporary file in the workspace (preprocessing and timing modules take a file path).
+
+        Returns
+        -------
+        path : str
+            Path to the temporary initial parfile (removed in cleanup).
+        """
+
+        initial_parfile = self.db_hdl.get_initial_parfile()
+        if initial_parfile is None:
+            raise Exception("Initial parfile is not recorded in the database. ")
+
+        if self.parfile_initial_tmp is None:
+            os.makedirs(self.workspace_root, exist_ok=True)
+            self.parfile_initial_tmp = f"{self.workspace_root}/{utils.get_time_string()}__{utils.get_rand_string()}__initial.par"
+
+        write_parfile(initial_parfile["text"], self.parfile_initial_tmp)
+        return self.parfile_initial_tmp
 
     def commit_timing_info(self, ar_list_filtered, mjds, pint):
         """
@@ -894,6 +921,10 @@ class TimingPipeline:
         return self
     
     def __exit__(self, exc_type, exc_value, traceback):
+        # Remove the temporary initial parfile
+        if self.parfile_initial_tmp is not None and os.path.isfile(self.parfile_initial_tmp):
+            os.remove(self.parfile_initial_tmp)
+
         if exc_type is not None:
             self.logger.error(f"A fetal error occurred while timing for {self.source.psrdir}. Script exited.")
             raise exc_type(exc_value).with_traceback(traceback)

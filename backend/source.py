@@ -53,7 +53,6 @@ class TimingSourcePaths:
     parfile: str
     template: str
     parfile_bakdir: str
-    parfile_initial: str
     archive_cache: str
     backup: str
     diagnostic_plot: str
@@ -314,7 +313,6 @@ class TimingSource:
             parfile=f"{self.psrdir}/pulsar.par",
             template=f"{self.psrdir}/paas.std",
             parfile_bakdir=f"{self.psrdir}/parfile_bak",
-            parfile_initial=f"{self.psrdir}/parfile_bak/initial_parfile.bak",
             archive_cache=f"{self.psrdir}/__champss_archive_cache__",
             backup=f"{self.psrdir}/backup",
             diagnostic_plot=f"{self.psrdir}/champss_diagnostic.pdf",
@@ -333,7 +331,7 @@ class TimingSource:
         self.backups = TimingSourceSnapshots(
             psrdir=self.psrdir,
             path_backup=self.paths.backup,
-            files=[self.paths.db, self.paths.parfile, self.paths.template, self.paths.parfile_initial],
+            files=[self.paths.db, self.paths.parfile, self.paths.template], # the initial parfile is now recorded in the database as of pipeline v3
             cache_dir=self.paths.archive_cache,
             logger=self.logger
         )

@@ -34,6 +34,14 @@ def load_parfile(parfile):
         "md5": utils.get_md5sum(parfile)
     }
 
+def write_parfile(text, parfile):
+    """Helper function to write parfile text to a file"""
+
+    # newline="" to keep line ending as they are so that the md5 remains consistent
+    # ^ we need this when writing initial parfiles since we compare their md5 with the one in the database
+    with open(parfile, "w", newline="") as f:
+        f.write(text)
+
 class config():
     def __init__(self, path=False, template=False, logger=logger(), db_path=None, db_hdl=None):
         self.db_hdl = db_hdl

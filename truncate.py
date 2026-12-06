@@ -6,6 +6,7 @@ import argparse
 import traceback
 from astropy.time import Time
 from backend.datastores.database import database
+from backend.pipecore.config import write_parfile
 from backend.utils.utils import utils
 from cli.source import TimingSources
 
@@ -86,7 +87,6 @@ for pulsar in pulsars:
 
     source = sources.load(pulsar)
     db_path = source.paths.db
-    parfile_bak_path = source.paths.parfile_initial
     parfile_path = source.paths.parfile
     ar_cache_path = source.paths.archive_cache
 
@@ -150,6 +150,9 @@ for pulsar in pulsars:
 
             # Reopen the database for writing
             with database(db_path) as db:
+                # Get the initial parfile recorded in database
+                initial_parfile = db.get_initial_parfile()
+
                 # Truncate timing info and dealias history based on the calculated MJD threshold
                 print("Truncating timing info and dealias history")
                 if this_truncate_mjd is not None:
@@ -164,6 +167,10 @@ for pulsar in pulsars:
                     print("Truncating config")
                     db.truncate_config(show_warning=False)
 
+                    # Keep the initial parfile (the existing TOAs are based on it)
+                    if initial_parfile is not None:
+                        db.set_initial_parfile(initial_parfile)
+
                 # Restore parfile
                 if this_truncate_mjd is not None:
                     last = db.get_last_timing_info()
@@ -172,9 +179,11 @@ for pulsar in pulsars:
                     with open(parfile_path, "w") as f:
                         f.write(parfile_to_restore)
                 else:
-                    print(f"Restoring initial parfile for {pulsar} at {parfile_path}")
-                    if os.path.exists(parfile_bak_path):
-                        shutil.copy(parfile_bak_path, parfile_path)
+                    if initial_parfile is not None:
+                        print(f"Restoring initial parfile for {pulsar} at {parfile_path}")
+                        write_parfile(initial_parfile["text"], parfile_path)
+                    else:
+                        print(f"No initial parfile recorded in database for {pulsar}. Keeping {parfile_path} unchanged.")
 
             # Delete archive cache
             if args.delete_archive_cache and os.path.exists(ar_cache_path):

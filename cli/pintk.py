@@ -11,8 +11,10 @@ class PintkUtils:
             raise ValueError("Cannot use both initial and dealiased parfiles at the same time or with par_mjd specified.")
 
         if initial:
-            with open(self.source.paths.parfile_initial, 'r') as f:
-                return f.read()
+            initial_parfile = self.sourcedb.get_initial_parfile()
+            if initial_parfile is None:
+                raise ValueError("No initial parfile is recorded in the database.")
+            return initial_parfile["text"]
 
         if dealiased:
             with open(self.source.paths.dealiased_parfile, 'r') as f:

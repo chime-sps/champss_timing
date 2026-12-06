@@ -6,12 +6,28 @@ from backend.pipeline import TimingPipeline
 from backend.datastores.database import database
 from backend.source import is_parfile_valid, is_template_valid
 
-from backend.pipecore.config import load_parfile
+from backend.pipecore.config import load_parfile, write_parfile
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
 class TimingSourceUpdater:
-    def __init__(self, timing_source, parfile, template, keep_parfile=False, allow_missing=False, ncpus=1, run_checkers=True, run_dealiasing=True, workspace_root="./__champss_timing__workspace", logger=logger()):
+    def __init__(self, timing_source, parfile=None, template=None, keep_parfile=False, allow_missing=False, ncpus=1, run_checkers=True, run_dealiasing=True, workspace_root="./__champss_timing__workspace", logger=logger()):
+        """
+        Initialize the TimingSourceUpdater.
+
+        Parameters:
+        - timing_source: The timing source object.
+        - parfile: Path to the new initial parfile (set to None to keep the currently recorded initial parfile).
+        - template: Path to the template (set to None to keep the currently recorded template).
+        - keep_parfile: Whether to keep the current pulsar.par (even if timing restarts from scratch).
+        - allow_missing: Whether to allow missing archives.
+        - ncpus: Number of CPUs to use.
+        - run_checkers: Whether to run checkers after rebuild.
+        - run_dealiasing: Whether to run dealiasing after rebuild.
+        - workspace_root: Root directory for the workspace.
+        - logger: Logger instance.
+        """
+        
         self.source = timing_source
         self.parfile = parfile
         self.template = template
@@ -22,9 +38,48 @@ class TimingSourceUpdater:
         self.run_dealiasing = run_dealiasing
         self.workspace_root = workspace_root
         self.logger = logger
+        self.keep_initial_parfile = parfile is None # no new initial parfile is given (keep the recorded one)
+        self.parfile_tmp = None # temporary export of the recorded initial parfile (removed on exit)
 
         # Check the timing source
         self.source.validate()
+
+        # Export recorded initial parfile (if specified)
+        if self.parfile is None:
+            # Get recorded initial parfile
+            recorded_initial_parfile = self.__get_recorded_initial_parfile()
+            if recorded_initial_parfile is None:
+                raise ValueError("No initial parfile is recorded in the database. Please specify a parfile.")
+            
+            # Write the recorded initial parfile to a temporary parfile path
+            os.makedirs(self.workspace_root, exist_ok=True)
+            self.parfile_tmp = f"{self.workspace_root}/{utils.get_time_string()}__{utils.get_rand_string()}__initial.par"
+            write_parfile(
+                recorded_initial_parfile["text"], 
+                self.parfile_tmp
+            )
+            self.parfile = self.parfile_tmp
+            self.logger.debug("Will keep the parfile unchanged.")
+
+        try:
+            self.__check_inputs() # in try except so that cleanup is called if input check fails (__exit__ is not called if __init__ fails)
+        except Exception:
+            self.cleanup()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.cleanup()
+
+    def __check_inputs(self):
+        """Check the parfile, template and archives before touching anything."""
+
+        # Use the template in place (if not specified)
+        if self.template is None:
+            self.template = self.source.paths.template
+            self.logger.debug("Will keep the template unchanged.")
 
         # Check if the parfile is valid
         if not is_parfile_valid(self.parfile):
@@ -34,31 +89,34 @@ class TimingSourceUpdater:
         valid, self.template_info = is_template_valid(self.template)
         if not valid:
             raise ValueError(f"Invalid template '{self.template}'")
-            
-        # Check if there's only one timing info and we have to keep the parfile
-        # When there's only one timing info, the truncation will remove everything and start the timing fresh. 
-        # Then the pipeline requires the input parfile (pulsar.par) to be consistent with the initial parfile.
-        if self.keep_parfile and self.__get_n_timing_info() == 1:
-            raise ValueError("Cannot keep the current parfile when there is only one timing info, since timing will restart from the initial parfile. Please try to set keep_parfile=False.")
-            
 
         # All archives will be reprocessed from raw data, so make sure they still exist
         missing = self.__get_missing_archives()
         if len(missing) > 0:
             for path in missing:
                 self.logger.error(f"Missing archive: {path}")
-            if not allow_missing:
+            if not self.allow_missing:
                 raise FileNotFoundError(f"{len(missing)} archives in master db do not exist on disk. Their TOAs would be lost after the update.")
             self.logger.warning(f"{len(missing)} archives in master db do not exist on disk. Their TOAs will be lost after the update.")
 
-    def __get_n_timing_info(self):
-        """Get the number of timing info entries in the database."""
+    @property
+    def replace_parfile(self):
+        """Whether the current pulsar.par will be replaced by the new initial parfile."""
+        return not self.keep_initial_parfile and not self.keep_parfile
+
+    def cleanup(self):
+        """Remove the temporary export of the recorded initial parfile (if any)."""
+        if self.parfile_tmp is not None and os.path.isfile(self.parfile_tmp):
+            os.remove(self.parfile_tmp)
+
+    def __get_recorded_initial_parfile(self):
+        """Get the initial parfile recorded in the database (None if not recorded)."""
 
         if not os.path.exists(self.source.paths.db):
-            return 0
+            return None
 
         with self.source.database(readonly=True, logger=self.logger.copy()) as db:
-            return len(db.get_all_timing_info())
+            return db.get_initial_parfile()
 
     def __get_missing_archives(self):
         """Get the archives that cannot be reprocessed (i.e., their existing TOAs would be lost after the update)."""
@@ -122,14 +180,18 @@ class TimingSourceUpdater:
         # Setup payload
         ################################################
 
+        # Get the old (recorded) and new initial parfiles
+        old_initial_parfile = self.__get_recorded_initial_parfile()
+        new_initial_parfile = load_parfile(self.parfile)
+
         # Get md5 of the old files (for update notes)
         update_notes = {
             "timestamp": time.time(),
             "backup": snapshot_path,
-            "replaced_parfile": not self.keep_parfile,
+            "replaced_parfile": self.replace_parfile,
             "initial_parfile": {
-                "old_md5": utils.get_md5sum(self.source.paths.parfile_initial, raise_if_not_exist=False),
-                "new_md5": utils.get_md5sum(self.source.paths.parfile_initial, raise_if_not_exist=False) # <- this is always the current (if no need to update) or new one anyway
+                "old_md5": old_initial_parfile["md5"] if old_initial_parfile is not None else None,
+                "new_md5": new_initial_parfile["md5"]
             },
             "template": {
                 "old_md5": utils.get_md5sum(self.source.paths.template, raise_if_not_exist=False),
@@ -139,20 +201,11 @@ class TimingSourceUpdater:
 
 
         ################################################
-        # Replacing parfiles
+        # Replacing timing parfile
         ################################################
 
-        self.logger.debug("Replacing initial parfile with the new parfile")
-
-        # Ensure the parfile_bak directory exists
-        os.makedirs(self.source.paths.parfile_bakdir, exist_ok=True)
-
-        # Overwrite the initial parfile (i.e., the parfile used to fold the observations)
-        self.__copy(self.parfile, self.source.paths.parfile_initial)
-        update_notes["initial_parfile"]["new_md5"] = utils.get_md5sum(self.parfile)
-
-        # Overwrite the current parfile if we are not keeping it
-        if not self.keep_parfile:
+        # Overwrite the current parfile if a new initial parfile is given and we are not keeping it
+        if self.replace_parfile:
             self.logger.debug("Replacing current parfile with the new parfile", layer=1)
             self.__copy(self.parfile, self.source.paths.parfile)
 
@@ -168,9 +221,9 @@ class TimingSourceUpdater:
         update_notes["template"]["new_md5"] = self.template_info["md5"]
 
 
-        ################################################
-        # Update database entries
-        ################################################
+        ######################################################
+        # Update database entries as well as initial parfile
+        ######################################################
 
         self.logger.debug("Updating database entries")
 
@@ -182,7 +235,7 @@ class TimingSourceUpdater:
 
             # Update initial parfile stored in database
             self.logger.debug("Updating initial parfile in database", layer=1)
-            db.insert_config({"__initial_parfile": load_parfile(self.source.paths.parfile_initial)})
+            db.set_initial_parfile(new_initial_parfile)
 
             # Remove all TOAs and archive info so that all archives will be reprocessed
             self.logger.debug("Removing all TOAs and archive info from database", layer=1)
@@ -194,9 +247,13 @@ class TimingSourceUpdater:
 
             # Check if we are timing from scratch
             if len(db.get_all_timing_info()) == 0:
-                # Overwrite the current parfile with the initial parfile
-                self.logger.warning("Timing will restart from scratch. Resetting pulsar.par to the initial parfile. ", layer=1)
-                self.__copy(self.source.paths.parfile_initial, self.source.paths.parfile)
+                if self.keep_parfile:
+                    # Keep the current parfile as requested (the pipeline warns if it differs from the initial parfile)
+                    self.logger.warning("Timing will restart from scratch with the current pulsar.par (kept as requested). ", layer=1)
+                else:
+                    # Overwrite the current parfile with the initial parfile
+                    self.logger.warning("Timing will restart from scratch. Resetting pulsar.par to the initial parfile. ", layer=1)
+                    write_parfile(new_initial_parfile["text"], self.source.paths.parfile)
 
         return update_notes
 

@@ -551,6 +551,15 @@ class database:
         self.cur.execute("SELECT value FROM config WHERE key = ?", (key,))
         return self.cur.fetchone()[0]
 
+    def get_initial_parfile(self):
+        """Get the initial parfile recorded in the database ({"text": ..., "md5": ...}), or None if not recorded."""
+        initial_parfile = self.get_all_config().get("__initial_parfile", {})
+        return initial_parfile if "text" in initial_parfile else None
+
+    def set_initial_parfile(self, initial_parfile):
+        """Record the initial parfile in the database ({"text": ..., "md5": ...}, e.g., from load_parfile)."""
+        self.insert_config({"__initial_parfile": {"text": initial_parfile["text"], "md5": initial_parfile["md5"]}})
+
     def get_all_config(self):
         self.cur.execute("SELECT * FROM config")
         config_raw = self.cur.fetchall()

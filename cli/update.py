@@ -14,13 +14,10 @@ def get_recorded_template_and_initial_parfile(source, logger):
         return {"template": None, "initial_parfile": None}
 
     with source.database(readonly=True, logger=logger.copy()) as db:
-        config = db.get_all_config()
-
-    initial_parfile = config.get("__initial_parfile", {})
-    return {
-        "template": config.get("__template", {}).get("md5"),
-        "initial_parfile": initial_parfile if "text" in initial_parfile else None
-    }
+        return {
+            "template": db.get_all_config().get("__template", {}).get("md5"),
+            "initial_parfile": db.get_initial_parfile()
+        }
 
 
 def is_template_changed(source, recorded, logger):
@@ -31,18 +28,6 @@ def is_template_changed(source, recorded, logger):
 
     return recorded["template"] != utils.get_md5sum(source.paths.template, raise_if_not_exist=False)
 
-def is_initial_parfile_changed(source, recorded, logger):
-    """Check if the initial parfile in the pulsar directory differs from the one recorded in the database."""
-
-    if recorded["initial_parfile"] is None:
-        logger.warning("The initial parfile's text and md5 are not recorded in the database (they will be recorded by the next pipeline run), so changes to the initial parfile cannot be detected. ")
-        return False
-
-    if not os.path.isfile(source.paths.parfile_initial):
-        return False
-
-    return recorded["initial_parfile"]["text"] != load_parfile(source.paths.parfile_initial)["text"]
-
 class CLITimingSourceUpdater(TimingSourceUpdater):
     def __init__(self, source, parfile, template, keep_parfile, logger=logger(), **kwargs):
         """
@@ -50,7 +35,7 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
 
         Parameters:
         - source: Timing source with its observations (e.g., TimingSources.load(psr, with_data=True)).
-        - parfile: Path to the initial parfile.
+        - parfile: Path to the new initial parfile (None: keep the initial parfile recorded in the database).
         - template: Path to the template file.
         - keep_parfile: Whether to keep the current parfile (pulsar.par) unchanged if the initial parfile is updated.
         - logger: Logger instance (default: logger()).
@@ -72,21 +57,12 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
 
                 self.detected_changes.append("template")
 
-            # Initial parfile change?
-            if is_initial_parfile_changed(source, self.recorded, logger.copy()):
-                parfile = source.paths.parfile_initial
-                keep_parfile = True # keep parfile
-                logger.info("Will update initial parfile since it has changed in place.")
-
-                self.detected_changes.append("initial_parfile")
-
-            # If nothing was changed in place, use the latest timing model as the new initial parfile
-            # (only if the initial parfile is recorded, otherwise changes to the initial parfile cannot be ruled out)
-            if parfile is None and template is None:
-                logger.info("No changes detected in the template or initial parfile. Checking the latest timing model...")
+            # If the template was not changed in place, use the latest timing model as the new initial parfile
+            if template is None:
+                logger.info("No changes detected in the template. Checking the latest timing model...")
                 
                 if self.recorded["initial_parfile"] is None:
-                    raise RuntimeError("There's nothing to update (the initial parfile is not recorded in the database, so the latest timing model is not used). ")
+                    raise RuntimeError("There's nothing to update (the initial parfile is not recorded in the database yet, it will be recorded by the next pipeline run). ")
                 
                 if load_parfile(source.paths.parfile)["text"] == self.recorded["initial_parfile"]["text"]:
                     raise RuntimeError("There's nothing to update (the latest timing model is identical to the recorded initial parfile). ")
@@ -96,16 +72,6 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
                 logger.info("Will update the initial parfile using the latest timing model.")
                 
                 self.detected_changes.append("timing_model")
-
-        # Set to default values (i.e., unchanged)
-        if parfile is None:
-            # Keep the initial parfile and the current timing model (pulsar.par is reset if timing restarts from scratch)
-            parfile = source.paths.parfile_initial
-            keep_parfile = True # Make sure it's not overwriting the existing parfile
-            logger.info("Will keep the parfile unchanged")
-        if template is None:
-            template = source.paths.template
-            logger.info("Will keep the template unchanged")
 
         super().__init__(
             timing_source=source, 
@@ -117,13 +83,12 @@ class CLITimingSourceUpdater(TimingSourceUpdater):
     def get_initial_parfile_diff(self):
         """Get the difference between the recorded initial parfile and the new one (as a list of unified diff lines). Returns an empty list if the initial parfile is not updated."""
 
-        # Old initial parfile (recorded in the database, or the current file if not recorded)
-        if self.recorded["initial_parfile"] is not None:
-            old_text = self.recorded["initial_parfile"]["text"]
-        elif os.path.isfile(self.source.paths.parfile_initial):
-            old_text = load_parfile(self.source.paths.parfile_initial)["text"]
-        else:
-            old_text = ""
+        # Initial parfile is kept
+        if self.keep_initial_parfile:
+            return []
+
+        # Old initial parfile
+        old_text = self.recorded["initial_parfile"]["text"] if self.recorded["initial_parfile"] is not None else ""
 
         # New initial parfile
         new_text = load_parfile(self.parfile)["text"]
