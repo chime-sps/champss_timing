@@ -877,7 +877,7 @@ class TimingPipeline:
             List of potential fit parameters that could be fitted based on the timing baseline.
         """
 
-        fit_params = last_timing_info["unfreeze_params"]
+        fit_params = list(last_timing_info["unfreeze_params"]) # create a new list (i.e., copy) so the last timing info is not modified
         potential_fit_params = []
 
         # Sanity check: if basic parameters are presented iin fit params
@@ -971,7 +971,7 @@ class TimingPipeline:
                         potential_fit_params.append(this_p)
 
         # Remove fit parameters that are not in the config file
-        for this_param in fit_params:
+        for this_param in list(fit_params): # iterate over a copy since items are removed
             if this_param not in self.timing_config["settings"]["fit_params"]:
                 self.logger.warning(f"Removing {this_param} from fit parameters since it is not in the config file. ")
                 fit_params.remove(this_param)

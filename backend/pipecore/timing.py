@@ -122,10 +122,10 @@ class timing():
                         self.logger.debug(f"Testing parameter {param_comb}... Skipped. (not enough TOAs; n_toas={len(self.pint.t)}, n_params={len(param_comb)}) ")
                         continue
                     if "F2" in param_comb and "F1" not in fit_params:
-                        self.testing.debug(f"Testing parameter {param_comb}... Skipped. (F1 must be fitted before F2) ")
+                        self.logger.debug(f"Testing parameter {param_comb}... Skipped. (F1 must be fitted before F2) ")
                         continue
                     if "F3" in param_comb and ("F2" not in fit_params or "F1" not in fit_params):
-                        self.testing.debug(f"Testing parameter {param_comb}... Skipped. (F1 and F2 must be fitted before F3) ")
+                        self.logger.debug(f"Testing parameter {param_comb}... Skipped. (F1 and F2 must be fitted before F3) ")
                         continue
 
                     # Run trial fit and get p-value
