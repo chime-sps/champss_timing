@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from backend.source import TimingSource
 from backend.datastores.tmg_master import tmg_master
 from backend.utils.logger import logger
-from cli.config import CLIConfig
+from cli.config import CLIConfig, DEFAULT_CONFIG_FILE
 
 @dataclass
 class TimingSourcesPaths:
@@ -20,7 +20,7 @@ class TimingSourcesPaths:
         return asdict(self)
 
 class TimingSources(Mapping):
-    def __init__(self, source_dir="./timing_sources", config_file=".champss_timing.config", workspace="./__champss_timing__workspace", load_error=True, logger=logger()):
+    def __init__(self, source_dir="./timing_sources", config_file=DEFAULT_CONFIG_FILE, workspace="./__champss_timing__workspace", load_error=True, logger=logger()):
         """
         All timing sources in a source directory, together with the resources shared by them (master database, CLI config and workspace).
 

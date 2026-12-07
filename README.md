@@ -1,10 +1,8 @@
-# CHAMPSTAMP: [CHAM]PSS PulsarS Timing And Monitoring Pipeline
+# CHAMPSS Timing Pipeline
 
-"CHAMPSTAMP" is a pulsar timing and monitoring pipeline developed and used by the [CHIME All-sky Multiday Pulsar Stacking Search (CHAMPSS) Survey](https://github.com/chime-sps). The pipeline is designed for transit radio telescopes (e.g., [CHIME](https://chime-experiment.ca/en)) to process daily pulsar data and to alert for transient events (e.g., sudden brightening events and pulsar glitches).
+CHAMPSS Timing Pipeline is a pulsar timing and monitoring pipeline developed and used by the [CHIME All-sky Multiday Pulsar Stacking Search (CHAMPSS) Survey](https://github.com/chime-sps). The pipeline is designed for transit radio telescopes (e.g., [CHIME](https://chime-experiment.ca/en)) to process daily pulsar data and to alert for transient events (e.g., sudden brightening events and pulsar glitches).
 
 ## Basic Setup and Customization
-
-There is no standardized way to install the pipeline, as it is specifically designed to meet the needs and scientific interests of the CHAMPSS Team. Thus, we strongly recommend you to fork the repository and just modify the source code as needed.
 
 ***FOR CHIME COLLABORATION MEMBERS:** This pipeline has been deployed on the Narval Cluster. For more details, please refer to the CHIME Wiki.*
 
@@ -12,8 +10,8 @@ There is no standardized way to install the pipeline, as it is specifically desi
 
 * [PSRCHIVE](https://psrchive.sourceforge.net/)
 * [DSPSR](https://dspsr.sourceforge.net/)
-* [LaTex](https://www.latex-project.org/get/) \ [TinyTex](https://github.com/rstudio/tinytex) (for generating monitoring reports)
-* Other Python packages listed in `requirements.txt` (install using `pip install -r requirements.txt`)
+* [LaTeX](https://www.latex-project.org/get/) / [TinyTeX](https://github.com/rstudio/tinytex) (for generating monitoring reports)
+* Python packages listed in `backend/requirements.txt` (install using `pip install -r champss_timing/backend/requirements.txt`; see the comments in the file for setting up PSRCHIVE and DSPSR with conda)
 
 ### Workspace Setup
 
@@ -23,23 +21,21 @@ There is no standardized way to install the pipeline, as it is specifically desi
    git clone git@github.com:chime-sps/champss_timing.git
    ```
 
-   *If you intend to make significant customizations, consider forking the repository.*
-
-2. Create the `timing_sources` directory in the same location as the pipeline clone:
+2. Create the `timing_sources` directory in the same directory as the clone:
 
    ```bash
    mkdir timing_sources
    ```
 
-3. Test the pipeline:
+3. Test the pipeline (all commands are run from this directory, which contains both `champss_timing` and `timing_sources`):
 
    ```bash
    python champss_timing -h
    ```
 
-### Configuration
+### Configure
 
-1. Initialize the configuration file:
+1. Initialize a configuration file:
 
    ```bash
    python champss_timing config -e
@@ -51,7 +47,7 @@ There is no standardized way to install the pipeline, as it is specifically desi
    python champss_timing config -t
    ```
    
-   Slack tokens and JUMP parameters may be left blank and added later. The pulsar name (%PSR%) and glob pattern can be used in data paths.  The following is an example of a configuration:
+   Slack tokens and JUMP parameters can be left blank and added later. Data paths are glob patterns matching the archive files, where %PSR% is replaced by the pulsar name. The following is an example of a configuration:
    
    ```
    {
@@ -70,35 +66,42 @@ There is no standardized way to install the pipeline, as it is specifically desi
         "backends": {
             "champss": {
                 "label": "CHAMPSS Fold Mode", 
-                "data_path": "/PATH/TO/CHAMPSS/DATA",
+                "data_path": "/PATH/TO/CHAMPSS/DATA/%PSR%/*.ar",
                 "jump": [0, 0]
             }, 
             "backend2": {
                 "label": "NAME OF THE BACKEND",
-                "data_path": "/PATH/TO/BACKEND2/DATA",
-                "jump": [<val.>, <unc.>]
+                "data_path": "/PATH/TO/BACKEND2/DATA/%PSR%/*.ar",
+                "jump": [0, 0]
             }
         }, 
         "user_defined": {}
     }
    ```
 
-   **NOTE:** Please ensure that each pulsar's data is located in its respective folder (e.g., /path/to/B0525+21; thus, the the data_path will be /path/to/%PSR%/*.ar). Alternatively, modify the code in champss_timing/cli/masterdb.py (search for the line `psr_id = file.split("/")[-2]`) to match your data structure. There is a to-do item fix this restriction, but it is a temporary solution.
+   **NOTE:** The pipeline expects the data directories to have the following layout (the pulsar name is taken from the name of the directory containing each file): 
+
+   ```
+    ├── B0329+54
+    │   ├── B0329+54_2026-01-31.ar
+    │   ├── B0329+54_2026-02-01.ar
+    │   ├── B0329+54_2026-02-02.ar
+    │   ├── ...
+    ├── B0531+21
+    │   ├── B0531+21_2026-01-31.ar
+    │   ├── ...
+    ├── B1508+55
+    │   ├── B1508+55_2026-01-31.ar
+    │   ├── ...
+   ```
+   
+   Alternatively, please modify the code in champss_timing/cli/masterdb.py (search for the line `this_psr = file.split("/")[-2]`) to match the layout of your data directory.
    
 
 ### Adding Pulsars to the Pipeline
 
-1. Create a subfolder under `timing_sources` for each pulsar:
+1. Prepare a per-pulsar configuration (optional; `add` asks whether to create one, which is saved as `timing_sources/<PSR>/champss_timing.config`):
 
-   ```bash
-   mkdir timing_sources/B0525+21
-   ```
-
-2. Add the following files to the subfolder:
-
-   * `pulsar.par`: Timing parameters.
-   * `paas.std`: Standard template for generating TOAs.
-   * `champss_timing.config` (optional): Pulsar-specific configurations (for available configurations, see `champss_timing/backend/pipecore/config.py`).
      Example:
    
      ```
@@ -116,15 +119,23 @@ There is no standardized way to install the pipeline, as it is specifically desi
      }
      ```
 
+     (For details, see `champss_timing/backend/pipecore/config.py`)
+
+2. Add new pulsars interactively: 
+
+   ```bash
+   python champss_timing add --psr B0329+54
+   ```
+
 ### Run the Pipeline
 
-1. Add files to the pipeline master database:
+1. Add observations to the pipeline's master database:
 
    ```
    python champss_timing masterdb --auto-insert-raw-data
    ```
 
-   The pipeline will read each file in the directories defined in the "data_paths" section of the configuration file. The metadata from each file will be saved to a master database under "timing_sources".
+   (The pipeline will look through the data directories that are specified by the pipeline configuration file. For each observation, the pipeline reads its metadata and saves them to a master database under "timing_sources".)
 
 2. Run the main processing pipeline:
 
@@ -132,21 +143,3 @@ There is no standardized way to install the pipeline, as it is specifically desi
    python champss_timing pipeline
    ```
 
-### Customization
-
-At this point, the pipeline is set up for basic processing (run `python champss_timing -h` to view available functionalities). To fully automate the pipeline for monitoring, consider the following customizations:
-
-* **Custom Scripts:** Add your scripts to the `champss_timing/scripts` directory (e.g., for file transfers). Those scripts can be executed by using `python champss_timing misc <script>`. 
-* **Timing Solutions Repository:** Create an empty repository to store timing solutions. Update the configuration file to include the repo and create automation scripts to push changes.
-* **Slack Notifications:** Set up a Slack channel for alerts and add the Slack token to the configuration files.
-* **Automation:** Schedule the pipeline to run daily using a cronjob or a similar task scheduler:
-
-  ```bash
-  crontab -e
-  # Add the following line to run the pipeline every day
-  0 0 * * * python champss_timing pipeline
-  ```
-
-## Final Notes
-
-The installation method above is written in very rough detail, as the project is being developed as it is being used (and has not really been "installed"). Please feel free to reach out if you encounter any problems or need help with the installation. 

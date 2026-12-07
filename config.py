@@ -1,19 +1,19 @@
 import os
 import json
 import argparse
-from cli.config import CLIConfig
+from cli.config import CLIConfig, DEFAULT_CONFIG_FILE
 
 # Initialize parser
 parser = argparse.ArgumentParser(description="CHAMPSS Timing Pipeline Configuration")
 parser.add_argument(
-    "-e"
+    "-e",
     "--edit",
     action="store_true",
     dest="edit",
     help="Edit the configuration file. If the configuration file does not exist, it will be created.",
 )
 parser.add_argument(
-    "-w"
+    "-w",
     "--where",
     action="store_true",
     dest="where",
@@ -62,10 +62,11 @@ elif args.reset:
     response = input("Are you sure you want to reset the configuration file to default settings? (y/n): ")
 
     if response == "y":
-        # Remove the existing configuration file. 
-        if os.path.exists(config.config_file):
-            os.remove(config.config_file)
-            print(f"Configuration file {config.config_file} removed.")
+        # Remove the existing configuration file (located without loading it, since it may be invalid)
+        config_file = DEFAULT_CONFIG_FILE
+        if os.path.exists(config_file):
+            os.remove(config_file)
+            print(f"Configuration file {config_file} removed.")
 
         # It will be recreated with default settings
         config = CLIConfig()

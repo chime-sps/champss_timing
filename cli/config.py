@@ -1,8 +1,11 @@
 import os
 import json
 
+# Default path of the CLI config file
+DEFAULT_CONFIG_FILE = ".champss_timing.config"
+
 class CLIConfig:
-    def __init__(self, config_file='.champss_timing.config', load_error=True):
+    def __init__(self, config_file=DEFAULT_CONFIG_FILE, load_error=True):
         """
         Initialize the CLI config.
 
