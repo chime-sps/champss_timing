@@ -196,6 +196,15 @@ class preprocessing():
 
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is not None:
+            # Cleanup workspace if interrupted by the user
+            if issubclass(exc_type, KeyboardInterrupt) and self.workspace_cleanup:
+                self.logger.error(f"Preprocessing interrupted. Removing workspace at {self.workspace}")
+                try:
+                    self.cleanup()
+                except Exception as e: # e.g., files still being written by the workers; do not hide the interruption
+                    self.logger.error(f"Failed to remove workspace at {self.workspace}: {e}")
+                raise exc_value
+
             self.logger.error(f"Error while running preprocessing. Workspace will NOT be removed at {self.workspace}")
             raise exc_value
         else:

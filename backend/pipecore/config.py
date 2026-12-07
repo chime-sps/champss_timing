@@ -10,6 +10,9 @@ def load_template(template):
     """Helper function to load template and compute md5"""
 
     # Read template
+    # ^ the template is dedispersed when loaded (ArchiveReader's default). This behaviour is different from pipeline v2 which loaded it with dedisperse=False. 
+    # ^ the difference is negligible on a 1D profile (~2e-8 in amps, ~1e-7 relative in the matched filter SNRs computed from them). 
+    # ^ I think dedisperse=True is the correct choice for our use case. 
     profile_template = ArchiveReader(template)
     amps = profile_template.get_amps(tolist=True)
 

@@ -230,6 +230,11 @@ class TimingPipeline:
                 break
             n_timed += 1
 
+        # The update notes are attached to the first timing info after an update or merge
+        # ^ if they are still here, no timing was rerun and the update or merge is not recorded in the timing history
+        if self.update_notes is not None: # (i.e., if the update notes was inserted to a timing info entry, it should be reset to None after that)
+            self.logger.warning(f"No timing was rerun, so the {self.update_notes['kind']} ({self.update_remark}) is not recorded in the timing history. ")
+
         # If no diagnostic plot, create one
         if not os.path.isfile(self.source.paths.diagnostic_plot):
             # Update model for cached archives
@@ -697,7 +702,7 @@ class TimingPipeline:
 
         # Prepare the payload for notes
         notes = {
-            "fitted_parfile": pint_f.model.as_parfile(),
+            "fitted_parfile": load_parfile(parfile_output)["text"], # using the same parfile text as written to pulsar.par (in pipeline v2, they were different and the one written to db was pint_f.model.as_parfile(), i.e., format="pint" instead of "tempo2")
             "fitted_summary": pint_f.get_summary(),
             "fitted_mjds": residual_mjds_list,
             "bad_toa_mjds": bad_toa_mjds_list,

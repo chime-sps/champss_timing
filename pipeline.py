@@ -82,6 +82,10 @@ with sources.masterdb(readonly=True) as tm_hdl:
 
         timing_sources.append(source)
 
+# Pulsars requested by --psr but skipped above (e.g., not found) count as failures
+# ^ when running all pulsars, skipped ones (e.g., a new source without data yet) are not failures
+skipped_requested = [] if args.psr is None else [p for p in pulsars if p not in [s.psr for s in timing_sources]]
+
 # Start timing
 timing_results = []
 for source in timing_sources:
@@ -134,6 +138,8 @@ for source in timing_sources:
 if not args.no_beep:
     logger.cli_alert()
 
-# If any timing failed (or nothing could be timed), end with a non-zero exit code
-if len(timing_results) == 0 or not all(r["success"] for r in timing_results):
+# If any timing failed (or nothing could be timed, or a requested pulsar was skipped), end with a non-zero exit code
+if len(skipped_requested) > 0:
+    logger.error(f"Requested pulsars skipped: {', '.join(skipped_requested)}. Check if the pulsar names are correct and if the data is available.")
+if len(timing_results) == 0 or not all(r["success"] for r in timing_results) or len(skipped_requested) > 0:
     sys.exit(1)

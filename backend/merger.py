@@ -59,7 +59,12 @@ class TimingModelMerger:
             kept = [mjd for mjd in last_mjds if mjd < round(self.from_mjd, 1)]
             if len(kept) == 0:
                 raise ValueError(f"All timing info are on or after MJD {self.from_mjd}. At least 1 timing info must be kept, otherwise timing will restart from the initial parfile. ")
-            
+
+            # Always ensure we rerun at least the latest timing so that the merge is recorded in the timing history
+            if len(kept) == len(last_mjds):
+                self.logger.warning(f"No timing info on or after MJD {self.from_mjd} (the latest one is at MJD {last_mjds[-1]}). Only the latest timing will be rerun. ")
+                kept = last_mjds[:-1]
+
             self.mjd_keep = kept[-1]
 
         # Information about what will be removed and retimed

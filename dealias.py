@@ -1,3 +1,4 @@
+import sys
 import argparse
 import glob
 import os
@@ -148,7 +149,9 @@ if args.backend is None:
     this_backend, ar_list, min_n_obs = get_files_for_dealiasing_pipeline(min_obs_by_rcvr, ar_list_by_backend)
 
     if this_backend is None:
-        raise ValueError("No suitable backend found with enough good archives.")
+        logger.error(f"No suitable backend found with enough good archives to reach SNR {args.subint_snr} in each of the {args.n_subints} subints. ")
+        logger.error("Try a lower SNR per subint (-s/--subint-snr) or fewer subints (--n-subints), or wait for more observations. ", layer=1)
+        sys.exit(1)
 
     logger.info(f"Using the most sensitive backend that has enough good archives: {this_backend}")
 else:

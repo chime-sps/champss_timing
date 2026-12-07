@@ -235,8 +235,9 @@ class PSRInfo:
         # Retrieve all dealias histories from the source database
         dealias_histories = self.sourcedb.get_all_dealias_history()
         
+        # No dealias history is not an error (dealiasing only runs once the timing model is robust)
         if len(dealias_histories) == 0:
-            raise LookupError(f"No dealias history found for {self.psr}.")
+            return f"No dealias history found for {self.psr}."
 
         rows = {"Last Updated": [], "AF": [], "N_stacked": [], "SNR_stacked": [], "Remark": []}
         for this_history in dealias_histories:

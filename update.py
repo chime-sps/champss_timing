@@ -14,7 +14,7 @@ logger = logger()
 sources = TimingSources(load_error=False, logger=logger.copy())
 
 # Parse arg
-parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. Config settings that require reprocessing (e.g., settings.use_filters) changed in the config file are applied as well. If neither --parfile nor --template is given, the template (paas.std) and config settings changed in place are applied, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile.")
+parser = argparse.ArgumentParser(description="Update the initial parfile and/or the pulse template of a timing source. All archives will be reprocessed and the latest timing will be rerun. Config settings that require reprocessing (e.g., settings.use_filters) changed in the config file are applied as well. If neither --parfile nor --template is given, the template (paas.std) and config settings changed in place are applied, or, if neither was changed, the latest timing model (pulsar.par) is used as the new initial parfile (since every timing run rewrites pulsar.par, there is always something to apply once timing has started).")
 parser.add_argument("--psr", type=str, required=True, help="Pulsar name.")
 parser.add_argument("--parfile", type=str, default=None, help="New initial parfile.")
 parser.add_argument("--template", type=str, default=None, help="New pulse template.")

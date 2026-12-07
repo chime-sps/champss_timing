@@ -95,6 +95,8 @@ print(f"Merging timing model into: {args.psr}")
 print(f"Timing model: {parfile}")
 if merger.from_mjd is None:
     print(f"Only the latest timing will be rerun (from MJD {merger.mjd_keep}).")
+elif merger.n_removed == 1 and merger.from_mjd > merger.retimed_mjds[-1]:
+    print(f"No timing info on or after MJD {merger.from_mjd}. Only the latest timing will be rerun (from MJD {merger.mjd_keep}).")
 else:
     print(f"Timing will be rerun from MJD {merger.from_mjd} (timing info after MJD {merger.mjd_keep} will be removed).")
 print(f"Timing info to be removed: {merger.n_removed}")

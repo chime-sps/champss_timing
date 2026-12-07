@@ -177,8 +177,13 @@ for pulsar in pulsars:
                     last = db.get_last_timing_info()
                     parfile_to_restore = last["notes"]["fitted_parfile"]
                     print(f"Restoring parfile for {pulsar} at {parfile_path} from MJD {max(last['obs_mjds'])}")
-                    with open(parfile_path, "w") as f:
-                        f.write(parfile_to_restore)
+                    write_parfile(parfile_to_restore, parfile_path) # keep line endings so that the md5 matches the one recorded
+
+                    # # The pipeline compares pulsar.par with the md5 of the parfile written by the last timing to detect a force merge
+                    # # ^ timing info recorded before fitted_parfile was the exact written text would not match
+                    # written_md5 = last["notes"].get("written_parfile_md5")
+                    # if written_md5 is not None and utils.get_md5sum(parfile_path) != written_md5:
+                    #     utils.print_warning(f"WARNING: The restored parfile differs from the one written by the timing at MJD {max(last['obs_mjds'])} (recorded by an older pipeline version). The next pipeline run will record it as a force merge (TIMING_MODEL_FORCE_MERGED).")
                 else:
                     if initial_parfile is not None:
                         print(f"Restoring initial parfile for {pulsar} at {parfile_path}")
