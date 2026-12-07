@@ -2,242 +2,309 @@
 # PINT MCMC Fitter                                                #
 ###################################################################
 
-import pint.fitter
-from pint.residuals import Residuals
-from pint.sampler import EmceeSampler
-from pint.mcmc_fitter import MCMCFitter
-
-import time
-import os
 import copy
-import corner
-import emcee
 import datetime
 import numpy as np
 import matplotlib.pyplot as plt
-import astropy.constants as c
+import corner
+import emcee
 import astropy.units as u
 from multiprocessing import Pool
+from scipy.stats import uniform
 from loguru import logger as log
+
+from pint.bayesian import BayesianTiming
+from pint.models.priors import Prior
+from pint.residuals import Residuals
 
 from ..utils.utils import utils
 
-class EmceeSampler(EmceeSampler):
-    def __init__(self, nwalkers, n_pools):
-        # Set the number of pools
-        self.n_pools = n_pools
+# BayesianTiming held by each worker process (sent once when the pool starts)
+# ^ passing the bound method bt.lnposterior to the pool would pickle the whole object with every chunk of work,
+#   which costs much more than evaluating the posterior itself
+_worker_bt = None
 
-        # Initialize the sampler from PINT
-        super().__init__(nwalkers=nwalkers)
+def _init_worker(bt):
+    global _worker_bt
+    _worker_bt = bt
 
-    def initialize_sampler(self, lnpostfn, ndim):
-        """Initialize the internal sampler data.
+def _worker_lnposterior(theta):
+    return _worker_bt.lnposterior(theta)
 
-        This is usually done after __init__ because ndim and lnpostfn are properties
-        of the Fitter that holds this sampler.
+def min_max_to_span(min_val, max_val):
+    span = max_val - min_val
+    return min_val, span
 
+def set_uniform_priors(model, par_priors=None, prior_width=5000):
+    """
+    Set uniform priors on the free parameters of the model (in place).
+
+    Parameters
+    ----------
+    model : pint.models.TimingModel
+        The timing model.
+    par_priors : dict, optional
+        Prior ranges {param: [min, max]} for specific parameters (others use the default range).
+    prior_width : float, optional
+        Default prior range: initial value +/- prior_width * parfile uncertainty (default=5000).
+    """
+
+    par_priors = par_priors or {}
+    for par in model.free_params:
+        param = getattr(model, par)
+
+        if par in par_priors:
+            param_min, param_span = min_max_to_span(*par_priors[par])
+        else:
+            # Unbounded uniform priors do not work, so the parfile uncertainty is needed to set the range
+            if not param.uncertainty_value:
+                raise ValueError(f"Parameter {par} has no uncertainty in the parfile. Specify its prior range in par_priors. ")
+            param_min = float(param.value - prior_width * param.uncertainty_value)
+            param_span = float(2 * prior_width * param.uncertainty_value)
+
+        log.debug(f"Setting prior for {par}: min={param_min}, span={param_span}")
+        param.prior = Prior(uniform(param_min, param_span))
+
+class MCMCFitter:
+    def __init__(self, toas, model, nwalkers=None, nsteps=3000, burnin=1000, random_seed=0, n_pools=1, par_priors=None, prior_width=5000, compute_pulse_numbers=True):
         """
-        self.ndim = ndim
-        self.sampler = emcee.EnsembleSampler(self.nwalkers, self.ndim, lnpostfn, pool=Pool(self.n_pools))
+        Parameters
+        ----------
+        toas : pint.toa.TOAs
+            TOAs from pint. 
+        model : pint.models.TimingModel
+            TimingModel from pint (with free parameters specified in the model)
+        nwalkers : int, optional
+            Number of walkers (default: 4 x number of free parameters).
+        nsteps : int, optional
+            Number of MCMC steps (default=3000).
+        burnin : int, optional
+            Number of steps discarded as burn-in (default=1000).
+        random_seed : int, optional
+            Random seed for the start points and the sampler (default=0).
+        n_pools : int, optional
+            Number of processes to evaluate the posterior in parallel (default=1).
+        par_priors : dict, optional
+            Prior ranges {param: [min, max]} for specific parameters.
+        prior_width : float, optional
+            Default prior range in units of parfile uncertainty (default=5000).
+        compute_pulse_numbers : bool, optional
+            Whether to compute pulse numbers for the TOAs (default=True).
+        """
 
-class MCMCFitter(MCMCFitter):
-    def __init__(self, toas, model, nwalkers=250, nsteps=2500, random_seed=0, n_pools=1):
         log.trace(f"Using MCMCFitter (CHAMPSS ver.)")
-        
-        # Initialize parameters
-        self.nwalkers = nwalkers
-        self.nsteps = nsteps
-        self.fitted = False
 
-        # Copy a initial model
+        # Setup toas and models
+        self.toas = copy.deepcopy(toas)
         self.initial_model = copy.deepcopy(model)
 
-        # Set random seed for reproducibility
-        np.random.seed(random_seed)
-        
-        # Initialize PINT MCMC fitter
-        super().__init__(
-            toas=toas, 
-            model=model, 
-            sampler=EmceeSampler(nwalkers=nwalkers, n_pools=n_pools), 
-            lnprior=self.lnprior_basic, 
-            lnlike=self.lnlikelihood_chi2
-        )
+        # Setup parameters
+        self.nsteps = nsteps
+        self.burnin = burnin
+        self.random_seed = random_seed
+        self.n_pools = n_pools
+        self.fitted = False
 
-        # Set initial state
-        self.sampler.random_state = np.random.mtrand.RandomState()
+        # Sanity check on burn-in and number of steps
+        if self.burnin >= self.nsteps:
+            raise ValueError(f"Burn-in ({self.burnin}) must be smaller than the number of steps ({self.nsteps}). ")
+
+        # Compute pulse numbers for the TOAs if requested
+        if compute_pulse_numbers:
+            self.toas.compute_pulse_numbers(self.initial_model)
+
+        # Setup priors to the model
+        prior_model = copy.deepcopy(model)
+        set_uniform_priors(prior_model, par_priors=par_priors, prior_width=prior_width)
+
+        # Setup Bayesian timing
+        self.bt = BayesianTiming(prior_model, self.toas, use_pulse_numbers=True)
+        self.nwalkers = nwalkers if nwalkers is not None else self.bt.nparams * 4
+        if self.nwalkers < 2 * self.bt.nparams:
+            raise ValueError(f"Number of walkers ({self.nwalkers}) must be at least twice the number of free parameters ({self.bt.nparams}). ")
+
+        # Results
+        self.sampler = None
+        self.samples = None
+        self.param_ranges = None
+        self.model = copy.deepcopy(self.initial_model) # post-fit model (initial model until fitted)
+        self.resids = Residuals(self.toas, self.model, track_mode="use_pulse_numbers")
+
+    @property
+    def fitkeys(self):
+        return list(self.bt.param_labels)
+
+    @property
+    def n_fit_params(self):
+        return self.bt.nparams
 
     def fit_toas(self, *args, **kwargs): # Receive dummy arguments for compatibility with wls fitter (e.g., maxiter)
-        self.fitted = True
-        return super().fit_toas(maxiter=self.nsteps)
+        """Run MCMC sampling and set the post-fit model to the posterior medians. Returns the log-posterior at the post-fit model."""
 
-    def lnprior_basic(self, ftr, theta):
-        lnsum = 0.0
+        # Seed the global random state (emcee copies it when the sampler is created)
+        np.random.seed(self.random_seed)
 
-        for val, key in zip(theta[:-1], ftr.fitkeys[:-1]):
-            lnsum += getattr(ftr.model, key).prior_pdf(val, logpdf=True)
+        # Initialize pool
+        pool = None
+        if self.n_pools > 1:
+            pool = Pool(self.n_pools, initializer=_init_worker, initargs=(self.bt,))
 
-        # Sanity check for RA
-        initial_ra = self.initial_model.RAJ.quantity.deg
-        current_ra = ftr.model.RAJ.quantity.deg
-        if np.abs(initial_ra - current_ra) > 0.5:
-            return -np.inf
-
-        # Sanity check for DEC
-        initial_dec = self.initial_model.DECJ.quantity.deg
-        current_dec = ftr.model.DECJ.quantity.deg
-        if np.abs(initial_dec - current_dec) > 0.5:
-            return -np.inf
-
-        # Sanity check for P0
-        initial_p0 = (1 / self.initial_model.F0.value) * u.s
-        current_p0 = (1 / ftr.model.F0.value) * u.s
-        rotation_per_day = (u.sday / initial_p0).decompose()
-        aliasing_p0_lower = (u.sday / (rotation_per_day + 1)).to(u.s)
-        aliasing_p0_upper = (u.sday / (rotation_per_day - 1)).to(u.s)
-        if not (aliasing_p0_lower < current_p0 < aliasing_p0_upper):
-            print(
-                "P0 prior: %.3f, current P0: %.3f"
-                % (initial_p0.value, current_p0.value)
+        # Initialize sampler
+        try:
+            self.sampler = emcee.EnsembleSampler(
+                self.nwalkers,
+                self.bt.nparams,
+                _worker_lnposterior if pool is not None else self.bt.lnposterior,
+                pool=pool
             )
-            return -np.inf
 
-        # Sanity check for F1
-        current_f1 = ftr.model.F1.quantity
-        if current_f1.value > 0: 
-            return -(current_f1.value * 1e32)**2
-            
-        return lnsum
+            # Choose the MCMC start points in the vicinity of the maximum likelihood estimate available in the model
+            maxlike_params = np.array([param.value for param in self.bt.params], dtype=float)
+            maxlike_errors = [param.uncertainty_value for param in self.bt.params]
+            start_points = (
+                np.repeat([maxlike_params], self.nwalkers).reshape(self.bt.nparams, self.nwalkers).T
+                + np.random.randn(self.nwalkers, self.bt.nparams) * maxlike_errors
+            )
 
-    def lnlikelihood_chi2(self, ftr, theta):
-        ftr.set_parameters(theta)
-        return -Residuals(toas=ftr.toas, model=ftr.model).chi2
+            # Run MCMC
+            self.sampler.run_mcmc(
+                start_points, 
+                self.nsteps, 
+                progress=True
+            )
+        finally:
+            # Close the pool if it was created
+            if pool is not None:
+                pool.close()
+                pool.join()
+        self.fitted = True
 
-    def plot(self, savefig=None, burnin=500):
+        # Merge all the chains together after discarding the burn-in
+        self.samples = self.sampler.get_chain(flat=True, discard=self.burnin)
+
+        # Get ranges for each parameter and set the post-fit model to the medians
+        self.param_ranges = {}
+        m_postfit = copy.deepcopy(self.initial_model)
+        for i, label in enumerate(self.bt.param_labels):
+            param_chain = self.samples[:, i]
+            median = np.median(param_chain)
+            pmin = np.percentile(param_chain, 16)
+            pmax = np.percentile(param_chain, 84)
+            self.param_ranges[label] = {"median": median, "pmin": pmin, "pmax": pmax}
+
+            param = getattr(m_postfit, label)
+            param.value = median
+            param.uncertainty = (pmax - pmin) / 2 * param.units # as a quantity (setting uncertainty_value of RAJ/DECJ is interpreted in arcseconds/hourangle seconds instead of values)
+
+        # Compute postfit residuals
+        self.resids = Residuals(self.toas, m_postfit, track_mode="use_pulse_numbers")
+        
+        # Setup postfit model
+        if hasattr(m_postfit, "CHI2"):
+            m_postfit.CHI2.value = self.resids.chi2
+        if hasattr(m_postfit, "CHI2R"):
+            m_postfit.CHI2R.value = self.resids.chi2_reduced if self.resids.dof > 0 else np.nan # same degrees of freedom as PINT's fitters (incl. the fitted mean offset)
+        self.model = m_postfit
+
+        return self.get_mcmc_final_lnposterior()
+
+    def get_mcmc_final_lnposterior(self):
+        """Log-posterior at the post-fit model (posterior medians)."""
+
+        if not self.fitted:
+            raise ValueError("MCMC fitter has not been fitted yet.")
+
+        return self.bt.lnposterior(
+            np.array([self.param_ranges[label]["median"] for label in self.bt.param_labels], dtype=float)
+        )
+
+    def get_mcmc_results(self):
         """
-        Plot the corner plot of the MCMC results.
+        Get the posterior medians and the 16th/84th percentile ranges.
+
+        Returns
+        -------
+        dict
+            {param: {"value": median, "upper": 84th - median, "lower": median - 16th}}
         """
+
+        if not self.fitted:
+            raise ValueError("MCMC fitter has not been fitted yet.")
+
+        return {
+            label: {
+                "value": r["median"],
+                "upper": r["pmax"] - r["median"],
+                "lower": r["median"] - r["pmin"]
+            }
+            for label, r in self.param_ranges.items()
+        }
+
+    def plot(self, savefig=None):
+        """
+        Plot the corner plot, the MCMC chains and the post-fit residuals.
+        """
+
+        if not self.fitted:
+            raise ValueError("MCMC fitter has not been fitted yet.")
 
         # Initialize the figure
         fig = plt.figure(figsize=(10, 20))
         subfigs = fig.subfigures(3, 1, height_ratios=[3, 2, 1], wspace=0, hspace=0)
 
-        # Plot corner plot
+        # Plot corner plot (after burn-in)
         corner.corner(
-            self.sampler.get_chain()[burnin:, :, :].reshape((-1, self.n_fit_params)),
-            labels=list(self.get_fitparams().keys()),
+            self.samples,
+            labels=self.fitkeys,
             fig=subfigs[0]
         )
 
-        # Plot MCMC chains
-        ax_chain = subfigs[1].subplots(len(self.get_fitparams()), 1, sharex=True)
-        for i, param in enumerate(self.get_fitparams()):
-            ax_chain[i].plot(
-                self.sampler.get_chain()[burnin:, :, i], 
-                alpha=0.3, 
-                color="k",
-                lw=0.5
-            )
+        # Plot MCMC chains (including burn-in)
+        ax_chain = subfigs[1].subplots(self.n_fit_params, 1, sharex=True, squeeze=False)[:, 0]
+        chain = self.sampler.get_chain()
+        for i, param in enumerate(self.fitkeys):
+            ax_chain[i].plot(chain[:, :, i], alpha=0.3, color="k", lw=0.5)
+            ax_chain[i].axvline(self.burnin, color="r", linestyle="--", lw=1)
             ax_chain[i].set_ylabel(param)
-        ax_chain[0].set_title("MCMC Chains")
+        ax_chain[0].set_title("MCMC Chains (red: end of burn-in)")
         ax_chain[-1].set_xlabel("MCMC step")
 
         # Plot residuals
         ax_residuals = subfigs[2].subplots(1, 1)
         ax_residuals.errorbar(
-            self.toas.get_mjds().to(u.us).value,
+            self.toas.get_mjds().value,
             self.resids.time_resids.to(u.us).value,
             self.resids.get_data_error(scaled=True).to(u.us).value,
             fmt="x",
-            label="Post-fit", 
-            alpha=0.75, 
-            c="k", 
+            label="Post-fit",
+            alpha=0.75,
+            c="k",
             capsize=3
         )
-        ax_residuals.axhline(
-            0, color="k", linestyle="--", lw=0.5, alpha=0.5
-        )
+        ax_residuals.axhline(0, color="k", linestyle="--", lw=0.5, alpha=0.5)
         ax_residuals.set_xlabel("MJD")
         ax_residuals.set_ylabel("Residuals (us)")
-        ax_residuals.set_title("Residuals")
+        ax_residuals.set_title("Post-fit residuals (posterior medians)")
 
         # Plot MCMC results
-        text = "Post-MCMC values (50th percentile +/- (16th/84th percentile):\n"
+        text = "Posterior medians (+ 84th / - 16th percentile):\n"
         text += "\n"
-        for key, param in self.get_mcmc_results(upper=16, lower=84, burnin=burnin).items():
+        for key, param in self.get_mcmc_results().items():
             text += f"%8s:" % key + "%25.15g (+ %12.5g  / - %12.5g)" % (param["value"], param["upper"], param["lower"]) + "\n"
         text += "\n"
-        text += f"Burn-in: {burnin} samples | Final ln-posterior: {self.get_mcmc_final_lnposterior():.6f}\n"
+        text += f"Walkers: {self.nwalkers} | Steps: {self.nsteps} | Burn-in: {self.burnin} | Mean acceptance: {np.mean(self.sampler.acceptance_fraction):.2f}\n"
+        text += f"ln-posterior at medians: {self.get_mcmc_final_lnposterior():.6f} | Max ln-posterior in chain: {np.max(self.sampler.get_log_prob()):.6f}\n"
         ax_residuals.text(
             1, 6.75, text, fontsize=10, ha="right", va="top", transform=ax_residuals.transAxes
         )
 
         # Show version text
         fig.text(0.001, 0, f"CHAMPSS Timing Pipeline MCMCFitter ({utils.get_version_hash()}) | {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", fontsize=9, ha="left", va="bottom", family="monospace")
-        
+
         # Save the figure
         if savefig is not None:
             fig.savefig(savefig, bbox_inches="tight", dpi=300)
+            plt.close(fig)
             print(f"Saved figure to {savefig}")
         else:
             plt.show()
-
-    def get_mcmc_final_lnposterior(self):
-        """
-        Get the final log posterior value from the MCMC fitter.
-
-        Returns
-        -------
-        float
-            The final log posterior value.
-        """
-
-        # Check if the MCMC fitter has been fitted
-        if not self.fitted:
-            raise ValueError("MCMC fitter has not been fitted yet.")
-        
-        # Get the final log posterior value
-        return self.lnposterior(self.maxpost_fitvals)
-
-    def get_mcmc_results(self, upper=16, lower=84, burnin=500):
-        """
-        Get the model from the MCMC fitter.
-
-        Parameters
-        ----------
-        upper : int
-            The upper percentile for the model parameters (default is 16=16%).
-        lower : int
-            The lower percentile for the model parameters (default is 84=84%).
-
-        Returns
-        -------
-        dict
-            The model parameters.
-        """
-
-        # Check if the MCMC fitter has been fitted
-        if not self.fitted:
-            raise ValueError("MCMC fitter has not been fitted yet.")
-        
-        # Get the samples from the MCMC chain
-        samples = np.transpose(self.sampler.sampler.get_chain()[burnin:, :, :], (1, 0, 2)).reshape(
-            (-1, self.n_fit_params)
-        )
-
-        # Get ranges for each parameter
-        ranges2 = map(
-            lambda v: (v[1], v[2] - v[1], v[1] - v[0]),
-            zip(*np.percentile(samples, [upper, 50, lower], axis=0)),
-        )
-
-        # Create a dictionary to store the model parameters
-        model_params = {}
-        for name, vals in zip(self.fitkeys, ranges2):
-            model_params[name] = {
-                "value": vals[0],
-                "upper": vals[1],
-                "lower": vals[2]
-            }
-
-        return model_params

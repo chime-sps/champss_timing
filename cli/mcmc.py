@@ -15,13 +15,14 @@ class CLIMCMCFitter:
     Command Line Interface for MCMC Fitter.
     """
 
-    def __init__(self, source, output, nwalkers, nsteps, ncpus, logger, tmpdir="/tmp"):
+    def __init__(self, source, output, nwalkers, nsteps, burnin, ncpus, logger, tmpdir="/tmp"):
         # Initialize parameters
         self.source = source
         self.psr = source.psr
         self.output = output
         self.nwalkers = nwalkers
         self.nsteps = nsteps
+        self.burnin = burnin
         self.ncpus = ncpus
         self.logger = logger
         self.tmpdir = tmpdir + "/champss_timing__mcmc__" + utils.get_rand_string()
@@ -90,6 +91,7 @@ class CLIMCMCFitter:
             t, m, 
             nwalkers=self.nwalkers, 
             nsteps=self.nsteps, 
+            burnin=self.burnin, 
             n_pools=self.ncpus
         )
 
@@ -100,3 +102,8 @@ class CLIMCMCFitter:
         f.plot(
             savefig=self.output
         )
+
+        # Save the post-fit model (posterior medians) next to the report
+        postfit_parfile = os.path.splitext(self.output)[0] + "_postfit.par"
+        f.model.write_parfile(postfit_parfile)
+        self.logger.info(f"Post-fit model (posterior medians) saved to {postfit_parfile}")

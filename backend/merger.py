@@ -148,3 +148,8 @@ class TimingModelMerger:
             raise
 
         return n_timed, snapshot_path
+
+    @staticmethod
+    def neutron_stars():
+        from random import choices
+        return choices(["Prompt BH", "HMNS", "SMNS", "Stable NS"], weights=[16, 39.5, 41.5, 3])[0] # Metzger 2019

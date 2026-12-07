@@ -25,21 +25,28 @@ parser.add_argument(
     "--output",
     default=None,
     dest="output",
-    help="Output file for the MCMC report (default=PSR_DIR/mcmc_report.pdf). "
+    help="Output file for the MCMC report (default=PSR_DIR/mcmc_report.pdf). The post-fit model is saved next to it (e.g., mcmc_report_postfit.par). "
 )
 parser.add_argument(
     "--nwalkers",
     dest="nwalkers",
-    default=80,
+    default=None,
     type=int,
-    help="Number of walkers for MCMC (default=80). "
+    help="Number of walkers for MCMC (default=4 x number of free parameters). "
 )
 parser.add_argument(
     "--nsteps",
     dest="nsteps",
-    default=2500,
+    default=3000,
     type=int,
-    help="Number of steps for MCMC (default=2500). "
+    help="Number of steps for MCMC (default=3000). "
+)
+parser.add_argument(
+    "--burnin",
+    dest="burnin",
+    default=1000,
+    type=int,
+    help="Number of steps discarded as burn-in (default=1000). "
 )
 
 # Parse arguments
@@ -61,6 +68,7 @@ try:
         output=args.output, 
         nwalkers=args.nwalkers,
         nsteps=args.nsteps,
+        burnin=args.burnin,
         ncpus=args.ncpus, 
         logger = logger.copy(),
         tmpdir=sources.paths.workspace
