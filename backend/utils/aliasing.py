@@ -118,6 +118,14 @@ class DealiasedTimingSolution:
             self.postfit = self.aliased # working copy #3 (final postfit model; set to updated DM while not running dealiasing)
             return True
 
+        # center pepoch if it is outside the range of TOAs
+        if self.aliased.PEPOCH.value < self.toas.get_mjds().value.min() or self.aliased.PEPOCH.value > self.toas.get_mjds().value.max():
+            # calculate center epoch
+            center_epoch = (self.toas.get_mjds().value.min() + self.toas.get_mjds().value.max()) / 2
+            
+            self.aliased.change_pepoch(center_epoch)
+            self.logger.debug(f"PEPOCH was outside the range of TOAs. Centered PEPOCH to {center_epoch}")
+
         # get p0
         p0 = 1 / self.aliased.F0.value
 
