@@ -24,6 +24,7 @@ from ..utils.logger import logger
 from ..utils.stats_utils import stats_utils
 from ..utils.data_quality import data_quality_utils
 from ..utils.shift_finder import ShiftFinder
+from ..utils.dm import update_timing_model_dm
 from ..tools.template_utils import StackTemplate
 
 def get_aliasing_finder_from_stackfile(stackfile, n_subs=None, inj_af=None, **kwargs):
@@ -76,16 +77,18 @@ def generate_template_from_stacked_data(stacked_data, smooth_sigma=None, logger=
     return template
 
 class DealiasedTimingSolution:
-    def __init__(self, model, toas, best_af, logger):
-        self.aliased = model
-        self.prefit = copy.deepcopy(self.aliased)
-        self.postfit = None
+    def __init__(self, model, toas, best_af, logger, best_dm=None):
+        self.input_model = model # input model (to be written as initial.par)
+        self.aliased = copy.deepcopy(model) # working copy #1 (updated DM)
+        self.prefit = copy.deepcopy(self.aliased) # working copy #2 (updated period)
+        self.postfit = None # working copy #3 (final postfit model; to be created by _dealias)
         self.fitter = None
         self.status = None
         
         self.toas = toas
         self.best_af = best_af
         self.logger = logger
+        self.best_dm = best_dm
 
         self.mask = np.ones(len(toas), dtype=bool)
 
@@ -99,11 +102,22 @@ class DealiasedTimingSolution:
                 self.status = "error"
                 self.logger.error("Dealiasing failed")
         else:
-            dealias_res = True
+            dealias_res = self._dealias() # only applies best_dm (if given) and sets the postfit model
             self.status = "not_needed"
             self.logger.success("No dealias needed, alias_factor=0")
 
     def _dealias(self):
+        # update DM in the model if best_dm is provided
+        if self.best_dm is not None:
+            self.logger.debug(f"Updating model with best DM: {self.best_dm[0]} ± {self.best_dm[1]}")
+            self.aliased = update_timing_model_dm(self.aliased, self.best_dm[0], uncertainty=self.best_dm[1])
+
+        # check if the model is actually aliased
+        if self.best_af == 0:
+            self.logger.debug("Alias factor is 0, no dealiasing needed. Updating DM and skipping dealiasing")
+            self.postfit = self.aliased # working copy #3 (final postfit model; set to updated DM while not running dealiasing)
+            return True
+
         # get p0
         p0 = 1 / self.aliased.F0.value
 
@@ -163,14 +177,14 @@ class DealiasedTimingSolution:
         return True
 
     def get_input_parfile(self, comment=None):
-        if self.aliased is not None:
-            return self.aliased.as_parfile(comment=comment)
+        if self.input_model is not None:
+            return self.input_model.as_parfile(comment=comment)
         return None
 
     def write_input_parfile(self, filename, comment=None):
-        if self.aliased is not None:
+        if self.input_model is not None:
             with open(filename, 'w') as f:
-                f.write(self.aliased.as_parfile(comment=comment))
+                f.write(self.input_model.as_parfile(comment=comment))
         else:
             self.logger.error("No aliased model available to write.")
 
@@ -350,7 +364,7 @@ class AliasingFinderResultsByShifts:
     # Dealiasing
     ############################################
 
-    def dealias(self, par_or_model, tim_or_toas):
+    def dealias(self, par_or_model, tim_or_toas, best_dm=None):
         """
         Dealias the given model and toas (or par and tim files) using the best aliasing factor found.
 
@@ -360,6 +374,8 @@ class AliasingFinderResultsByShifts:
             Either the path to the par file or an already loaded TimingModel instance.
         tim_or_toas : str or pint.toa.TOAs
             Either the path to the tim file or an already loaded TOAs instance.
+        best_dm : tuple, optional
+            The best DM value and its uncertainty as a tuple to replace the DM in the timing model.
 
         Returns
         -------
@@ -378,6 +394,7 @@ class AliasingFinderResultsByShifts:
             model=model,
             toas=toas,
             best_af=self.best_trial.alias_factor,
+            best_dm=best_dm,
             logger=self.logger
         )
 
@@ -663,7 +680,7 @@ class AliasingFinderResultsBySNR:
         # Dealias the stacked data
         self.stacked_data.dealiasing(alias_factor=self.best_af)
 
-    def dealias(self, par_or_model, tim_or_toas):
+    def dealias(self, par_or_model, tim_or_toas, best_dm=None):
         """
         Dealias the given model and toas (or par and tim files) using the best aliasing factor found.
 
@@ -673,6 +690,8 @@ class AliasingFinderResultsBySNR:
             Either the path to the par file or an already loaded TimingModel instance.
         tim_or_toas : str or pint.toa.TOAs
             Either the path to the tim file or an already loaded TOAs instance.
+        best_dm : tuple, optional
+            The best DM value and its uncertainty as a tuple to replace the DM in the timing model.
 
         Returns
         -------
@@ -691,6 +710,7 @@ class AliasingFinderResultsBySNR:
             model=model,
             toas=toas,
             best_af=self.best_af,
+            best_dm=best_dm,
             logger=self.logger
         )
 

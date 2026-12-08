@@ -62,6 +62,33 @@ def get_dm_optimizer_from_stackfile(stackfile, n_subs=None, n_freqs=None, n_bins
         **kwargs
     )
 
+def update_timing_model_dm(model, value, uncertainty=None):
+    """
+    Update the timing model with the current DM value.
+
+    Parameters
+    ----------
+    model : TimingModel
+        The timing model to be updated.
+    value : float
+        The DM value to set in the model.
+    uncertainty : float, optional
+        The uncertainty of the DM value, by default None.
+
+    Returns
+    -------
+    TimingModel
+        The updated timing model.
+    """
+
+    if uncertainty is None:
+        uncertainty = 0.0
+
+    model.DM.value = float(value)
+    model.DM.uncertainty = float(uncertainty)
+
+    return model
+
 class DMOptimizerResults:
     def __init__(self, steps, stacked_data, metric, logger):
         self.steps = steps
