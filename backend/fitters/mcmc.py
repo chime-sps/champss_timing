@@ -17,6 +17,7 @@ from pint.bayesian import BayesianTiming
 from pint.models.priors import Prior
 from pint.residuals import Residuals
 
+from .fitter import Fitter
 from ..utils.utils import utils
 
 # BayesianTiming held by each worker process (sent once when the pool starts)
@@ -65,7 +66,9 @@ def set_uniform_priors(model, par_priors=None, prior_width=5000):
         log.debug(f"Setting prior for {par}: min={param_min}, span={param_span}")
         param.prior = Prior(uniform(param_min, param_span))
 
-class MCMCFitter:
+class MCMCFitter(Fitter):
+    fitter_kind = "mcmc"
+
     def __init__(self, toas, model, nwalkers=None, nsteps=3000, burnin=1000, random_seed=0, n_pools=1, par_priors=None, prior_width=5000, compute_pulse_numbers=True):
         """
         Parameters

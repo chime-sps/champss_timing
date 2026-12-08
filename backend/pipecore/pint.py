@@ -59,6 +59,7 @@ class pint_handler():
 
         self.prefit_resids = None
         self.postfit_resids = None
+        self.correlation_matrix = None
 
         self.realtime_diagnostic_data = []
 
@@ -662,12 +663,14 @@ class pint_handler():
         # Some final checks and calculations
         if hasattr(self, "f"):
             # Check if chi2r is reliable
-            if np.isnan(self.f.model.CHI2R.value) or np.isinf(self.f.model.CHI2R.value):
-                self.f.model.CHI2R.value = 0.0
+            if not self.f.verify_postfit_chi2r():
                 self.f_remarks.append("CHI2R_UNRELIABLE")
 
             # Calculate postfit residuals
             self.postfit_resids = Residuals(self.t, self.f.model)
+
+            # Calculate correlation matrix of the fitted parameters
+            self.correlation_matrix = self.f.get_correlation_matrix_values()
 
     def compute_phoff(self, m, t, freeze_phoff=True, reset_phoff=True):
         # Make sure the PHOFF component present

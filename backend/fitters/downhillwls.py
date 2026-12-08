@@ -5,8 +5,11 @@ from pint.fitter import (
     StepProblem,
 )
 from .wls import GuardedWLSFitter
+from .fitter import Fitter
 
-class LenientDownhillWLSFitter(DownhillWLSFitter):
+class LenientDownhillWLSFitter(Fitter, DownhillWLSFitter):
+    fitter_kind = "lenient_downhillwls"
+
     def fit_toas(self, *args, **kwargs):
 
         miniter = 0

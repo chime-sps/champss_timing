@@ -2,10 +2,6 @@ import pint
 import copy
 import pint.fitter
 from pint.fitter import fit_wls_svd, ConvergenceFailure
-from pint.pint_matrix import (
-    CorrelationMatrix,
-    CovarianceMatrix
-)
 
 import numpy as np
 import copy
@@ -14,12 +10,15 @@ import astropy.units as u
 from loguru import logger as log
 from typing import Optional
 
+from .fitter import Fitter
 
 ####################################################################
 # Overwrite pint.fitter.WLSFitter to add constraints on RA and DEC #
 ####################################################################
 
-class GuardedWLSFitter(pint.fitter.WLSFitter):
+class GuardedWLSFitter(Fitter, pint.fitter.WLSFitter):
+    fitter_kind = "wls"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 

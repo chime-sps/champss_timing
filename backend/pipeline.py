@@ -663,6 +663,7 @@ class TimingPipeline:
         pint_postfit_resids = pint.postfit_resids
         pint_mjds = pint.t.get_mjds().value
         unfreezed_params = pint.get_unfreezed_params()
+        correlation_matrix = pint.correlation_matrix
 
         # Get postfit parameters
         fitted_params = pint_f.get_params_dict("all", "quantity")
@@ -705,6 +706,7 @@ class TimingPipeline:
             "fitted_parfile": load_parfile(parfile_output)["text"], # using the same parfile text as written to pulsar.par (in pipeline v2, they were different and the one written to db was pint_f.model.as_parfile(), i.e., format="pint" instead of "tempo2")
             "fitted_summary": pint_f.get_summary(),
             "fitted_mjds": residual_mjds_list,
+            "correlation_matrix": correlation_matrix,
             "bad_toa_mjds": bad_toa_mjds_list,
             "bad_toa_residuals": {"val": bad_residuals_list, "err": bad_residuals_err_list},
             "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
