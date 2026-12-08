@@ -1,5 +1,6 @@
 import re
 import numpy as np
+import matplotlib.pyplot as plt
 import astropy.units as u
 from loguru import logger as log
 from pint.pint_matrix import CorrelationMatrix
@@ -22,6 +23,75 @@ class CorrelationMatrix(CorrelationMatrix):
     @property
     def plain_text(self):
         return re.sub(r'\x1b\[[\d;]*m', '', self.prettyprint())
+
+    def plot(self, ax=None, prec=3):
+        # Get label
+        labels = self.get_label_names(axis=0)
+
+        # Remove offset from the list of labels if it exists
+        if "Offset" in labels:
+            labels.remove("Offset")
+
+        if ax is None:
+            _, ax = plt.subplots()
+            
+        matrix = self.get_label_matrix(labels).matrix
+        n = len(labels)
+        fontsize = max(4, min(10, 30 / n)) # shrink the text with the number of parameters so that the values do not overlap
+        for i, j in zip(*np.tril_indices(n)):
+            color = "k"
+            facecolor = "white"
+            weight = "light"
+            if i != j:
+                if abs(matrix[i, j]) < 0.5:
+                    color = "k"
+                    facecolor = "white"
+                elif abs(matrix[i, j]) < 0.9:
+                    color = "darkgreen"
+                    facecolor = "white"
+                    weight = "bold"
+                elif abs(matrix[i, j]) < 0.99:
+                    color = "goldenrod"
+                    facecolor = "white"
+                    weight = "bold"
+                elif abs(matrix[i, j]) < 0.999:
+                    color = "darkred"
+                    facecolor = "white"
+                    weight = "bold"
+                else:
+                    color = "white"
+                    facecolor = "darkred"
+                    weight = "bold"
+
+            ax.text(
+                j, i, 
+                f"{matrix[i, j]:.{prec}f}", 
+                ha="center", 
+                va="center", 
+                bbox=dict(facecolor=facecolor, edgecolor="none", pad=0.2 * fontsize),
+                fontdict={
+                    "weight": weight, 
+                    "family": "monospace",
+                    "color": color,
+                    "size": fontsize
+                }
+            )
+
+        # Grid lines between cells
+        for k in range(n - 1):
+            ax.axvline(k + 0.5, color="k", linestyle="--", alpha=0.25)
+            ax.axhline(k + 0.5, color="k", linestyle="--", alpha=0.25)
+
+        ax.set_xticks(range(n))
+        ax.set_xticklabels(labels, fontsize=min(10, fontsize + 1))
+        ax.set_yticks(range(n))
+        ax.set_yticklabels(labels, fontsize=min(10, fontsize + 1))
+
+        ax.set_xlim(-0.5, n - 0.5)
+        ax.set_ylim(-0.5, n - 0.5)
+        ax.invert_yaxis()
+
+        return ax
 
 class Fitter:
     """

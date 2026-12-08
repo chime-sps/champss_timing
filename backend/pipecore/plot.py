@@ -586,57 +586,73 @@ class plot:
                 else:
                     table_data.append(["◻︎ " + key, value])
 
-            # Append correlation matrix (not available, e.g., for a failed fit, MCMC, or timing info recorded before it was saved)
-            n_param_rows = len(table_data) # table rows 1..n_param_rows are parameters (row 0 is the header)
-            if plot_data["correlation_matrix"] is not None:
-                table_data.append([plot_data["correlation_matrix"].plain_text.strip(), ""])
-            else:
-                table_data.append(["Correlation matrix was not computed.", ""])
+            # # Append correlation matrix (not available, e.g., for a failed fit, MCMC, or timing info recorded before it was saved)
+            # n_param_rows = len(table_data) # table rows 1..n_param_rows are parameters (row 0 is the header)
+            # if plot_data["correlation_matrix"] is not None:
+            #     table_data.append([plot_data["correlation_matrix"].plain_text.strip(), ""])
+            # else:
+            #     table_data.append(["Correlation matrix was not computed.", ""])
 
             # Remove axis for the entire column where the table will be placed
             for i in range(4):
                 axs[i, 4].remove()
 
-            # Plot table
+            # Information panel
             table_gs = axs[0, 3].get_gridspec()
-            axs_table = fig.add_subplot(table_gs[:, 4])
+
+            # Correlation matrix
+            axs_corr_mat = fig.add_subplot(table_gs[0, 4])
+            if plot_data["correlation_matrix"] is not None:
+                plot_data["correlation_matrix"].plot(ax=axs_corr_mat)
+            else:
+                axs_corr_mat.text(0.5, 0.5, "Correlation matrix was not computed.", ha="center", va="center")
+                axs_corr_mat.set_xticks([])
+                axs_corr_mat.set_yticks([])
+            axs_corr_mat.set_title("Correlation Matrix")
+
+            # Table
+            axs_table = fig.add_subplot(table_gs[1:, 4])
             axs_table.axis("off")
             axs_table_hdl = axs_table.table(
                 cellText=table_data, 
                 colLabels=["Parameter", "Value"], 
-                loc="center", 
+                loc="upper center",
                 cellLoc="left", 
                 colLoc="left", 
-                colWidths=[0.35, 0.65]
+                colWidths=[0.42, 0.58]
             )
             axs_table_hdl.auto_set_font_size(False)
             axs_table_hdl.set_fontsize(8)
-            axs_table_hdl.scale(1.3, 1.3)
+            axs_table_hdl.scale(1, 1.3)
+            axs_table_hdl.AXESPAD = 0
             axs_table_hdl[0, 0].set_text_props(weight="bold")
             axs_table_hdl[0, 1].set_text_props(weight="bold")
-            axs_table.set_title("Fitted Model Parameters")
-
-            # Adjust the row for the correlation matrix cell
-            row = len(table_data)
-            left, right = axs_table_hdl[row, 0], axs_table_hdl[row, 1]
-            left.visible_edges = "BLT"   # bottom, left, top
-            right.visible_edges = "BRT"  # bottom, right, top
-            right.set_facecolor("none")
-
-            # Set the cell height
-            nlines = table_data[row-1][0].count("\n") + 0.5
-            for cell in (left, right):
-                cell.set_height(cell.get_height() * nlines)
-                cell.set_text_props(family="monospace")
+            axs_table.set_title("Model Parameters")
 
             # Set property for individual cells (header and parameter rows)
-            for i in range(n_param_rows + 1):
+            for i in range(len(table_data) + 1):
                 axs_table_hdl[i, 0].PAD = 0.1
                 axs_table_hdl[i, 1].PAD = 0.05
 
             # Set parameter values to monospace
-            for i in range(1, n_param_rows + 1):
+            for i in range(1, len(table_data) + 1):
                 axs_table_hdl[i, 1].set_text_props(family="monospace")
+
+            for cell in axs_table_hdl.get_celld().values():
+                cell.set_linewidth(plt.rcParams["axes.linewidth"])
+
+            # # Adjust the row for the correlation matrix cell
+            # row = len(table_data)
+            # left, right = axs_table_hdl[row, 0], axs_table_hdl[row, 1]
+            # left.visible_edges = "BLT"   # bottom, left, top
+            # right.visible_edges = "BRT"  # bottom, right, top
+            # right.set_facecolor("none")
+
+            # # Set the cell height
+            # nlines = table_data[row-1][0].count("\n") + 0.5
+            # for cell in (left, right):
+            #     cell.set_height(cell.get_height() * nlines)
+            #     cell.set_text_props(family="monospace")
 
         fig.text(0.001, 0, f"CHAMPSS Timing Pipeline ({utils.get_version_hash()}) | PSR {plot_data['fitted_params']['PSR']} | {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", fontsize=9, ha="left", va="bottom", family="monospace")
         if show_ephms:

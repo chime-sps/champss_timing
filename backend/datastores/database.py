@@ -3,9 +3,31 @@ import time
 import json
 import shutil
 import os
+import copy
 
 from ..utils.utils import utils
 from ..utils.logger import logger
+
+def format_notes(data, defaults):
+    """
+    Format the notes dictionary by merging it with the default values.
+
+    Args:
+        data (dict): The input notes data.
+        defaults (dict): The default notes structure.
+
+    Returns:
+        dict: The formatted notes dictionary.
+    """
+
+    formatted = copy.deepcopy(defaults)
+
+    if data is None:
+        return formatted
+    
+    formatted.update(data)
+
+    return formatted
 
 class database:
     """
@@ -252,14 +274,14 @@ class database:
             "toa_err": toa[4],
             "telescope": toa[5],
             "raw_tim": toa[6],
-            "notes": json.loads(toa[7])
+            "notes": format_notes(
+                json.loads(toa[7]), 
+                {
+                    "label": "NO_LABEL",
+                    "rcvr": "unknown"
+                }
+            )
         }
-
-        if "label" not in formatted_toa["notes"]:
-            formatted_toa["notes"]["label"] = "NO_LABEL"
-
-        if "rcvr" not in formatted_toa["notes"]:
-            formatted_toa["notes"]["rcvr"] = "unknown"
 
         return formatted_toa
 
@@ -299,6 +321,21 @@ class database:
     def format_timing_info(self, timing_info):
         if timing_info is None:
             timing_info = [0, "[]", "[]", "[]", "{}", 0, 0, "[]", "{}"]
+
+        notes = format_notes(
+            json.loads(timing_info[8]), 
+            {
+                "fitted_parfile": "NO_PARFILE_PROVIDED",
+                "fitted_summary": "NO_SUMMARY_PROVIDED",
+                "fitted_mjds": [],
+                "correlation_matrix": {"matrix": [], "axis_labels": []},
+                "bad_toa_mjds": [],
+                "bad_toa_residuals": {"val": [], "err": []},
+                "bad_files": [],
+                "remark": [],
+                "written_parfile_md5": None # None = not recorded (earlier versions); the force merge check is skipped then
+            }
+        )
         
         formatted_info = {
             "timestamp": timing_info[0],
@@ -309,29 +346,8 @@ class database:
             "chi2": timing_info[5],
             "chi2_reduced": timing_info[6],
             "fitted_params": json.loads(timing_info[7]),
-            "notes": json.loads(timing_info[8])
+            "notes": notes
         }
-
-        if "bad_toa_mjds" not in formatted_info["notes"]:
-            formatted_info["notes"]["bad_toa_mjds"] = []
-        
-        if "bad_toa_residuals" not in formatted_info["notes"]:
-            formatted_info["notes"]["bad_toa_residuals"] = {"val": [], "err": []}
-        
-        if "fitted_parfile" not in formatted_info["notes"]:
-            formatted_info["notes"]["fitted_parfile"] = "NO_PARFILE_PROVIDED"
-
-        if "fitted_summary" not in formatted_info["notes"]:
-            formatted_info["notes"]["fitted_summary"] = "NO_SUMMARY_PROVIDED"
-
-        if "bad_files" not in formatted_info["notes"]:
-            formatted_info["notes"]["bad_files"] = []
-
-        if "remark" not in formatted_info["notes"]:
-            formatted_info["notes"]["remark"] = []
-
-        if "correlation_matrix" not in formatted_info["notes"]:
-            formatted_info["notes"]["correlation_matrix"] = {"matrix": [], "axis_labels": []} # placeholder values
 
         return formatted_info
 
@@ -447,19 +463,18 @@ class database:
             "filename": archive_info[1],
             "psr_amps": json.loads(archive_info[2]),
             "psr_snr": archive_info[3],
-            "notes": json.loads(archive_info[4])
+            "notes": format_notes(
+                json.loads(archive_info[4]), 
+                {
+                    "rcvr": "unknown",
+                    "ra_deg": 3.33, # dummy placeholder for old database versions without the coordinates
+                    "dec_deg": 3.33
+                }
+            )
         }
 
         if self.get_version() < 1.1:
             formatted_info["notes"]["md5"] = "" # md5 information should be present in the notes
-        
-        if "rcvr" not in formatted_info["notes"]:
-            formatted_info["notes"]["rcvr"] = "unknown"
-
-        # Compatibility with old database versions: if ra_deg and dec_deg are not present in the notes, set them to a dummy value as a placeholder
-        if "ra_deg" not in formatted_info["notes"] or "dec_deg" not in formatted_info["notes"]:
-            formatted_info["notes"]["ra_deg"] = 3.33
-            formatted_info["notes"]["dec_deg"] = 3.33
 
         return formatted_info
 
@@ -497,11 +512,14 @@ class database:
             "n_stacked": dealias_history[1],
             "alias_factor": dealias_history[2],
             "snr_stacked": dealias_history[3],
-            "notes": json.loads(dealias_history[4])
+            "notes": format_notes(
+                json.loads(dealias_history[4]), 
+                {
+                    "remark": "",
+                    "best_dm": {"optimized": False, "val": None, "err": None} # not recorded by earlier versions
+                }
+            )
         }
-
-        if "remark" not in formatted_info["notes"]:
-            formatted_info["notes"]["remark"] = ""
 
         return formatted_info
     
