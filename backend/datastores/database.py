@@ -330,6 +330,9 @@ class database:
         if "remark" not in formatted_info["notes"]:
             formatted_info["notes"]["remark"] = []
 
+        if "correlation_matrix" not in formatted_info["notes"]:
+            formatted_info["notes"]["correlation_matrix"] = {"matrix": [], "axis_labels": []} # placeholder values
+
         return formatted_info
 
     def sort_timing_info(self, timing_info):

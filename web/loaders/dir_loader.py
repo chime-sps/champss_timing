@@ -104,6 +104,9 @@ class dir_loader():
                     heatmap[mjd] = 0
                 heatmap[mjd] += 1
 
+        if len(heatmap) == 0:
+            return {"key": json.dumps([]), "val": json.dumps([]), "val_normalized": json.dumps([])}
+
         # add a value for those days do not have any TOAs
         for i in range(int(np.max(list(heatmap.keys()))) - n_max, int(np.max(list(heatmap.keys())))):
             if i not in heatmap:

@@ -1,5 +1,27 @@
+import re
 import numpy as np
+import astropy.units as u
 from loguru import logger as log
+from pint.pint_matrix import CorrelationMatrix
+
+class CorrelationMatrix(CorrelationMatrix):
+    @staticmethod
+    def load(values):
+        """Helper function to rebuild a PINT CorrelationMatrix from the stored {"matrix": ..., "axis_labels": ...}."""
+
+        # Return None if the input is empty or the matrix is not available
+        if not values or len(values["matrix"]) == 0:
+            return None  # not available (e.g., the fit failed, or MCMC)
+
+        # Extract axis labels and build the label dictionary
+        names = values["axis_labels"]
+        labels = {name: (i, i + 1, u.dimensionless_unscaled) for i, name in enumerate(names)}
+
+        return CorrelationMatrix(np.array(values["matrix"]), [labels, labels])  # symmetric: same labels on both axes
+
+    @property
+    def plain_text(self):
+        return re.sub(r'\x1b\[[\d;]*m', '', self.prettyprint())
 
 class Fitter:
     """
