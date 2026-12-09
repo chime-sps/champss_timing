@@ -24,6 +24,7 @@ requests>=2.26
 Flask>=2.0.2
 slack_bolt>=1.20.1 # Slack notifications for checkers and the web server run notes bot
 GitPython>=3.1
+PyYAML>=5.1
 
 # sigpyproc 2.x requires numpy >= 2, so use the 1.x series (not on PyPI)
 sigpyproc @ git+https://github.com/FRBs/sigpyproc3@v1.2.0

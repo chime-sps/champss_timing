@@ -1,4 +1,5 @@
 import os
+import yaml
 import hashlib
 import shutil
 import numpy as np
@@ -11,6 +12,34 @@ from ..utils.aliasing import AliasingFinder
 from ..tools.stacking import Stacking
 from ..datastores.database import database
 from ..pipecore.config import load_parfile
+
+def read_dealiased_parfile_comments(text):
+    """
+    Read the comments from a dealiased parfile (these written by DealiasingPayload.get_summary_text, e.g., "# Comment: alias_factor: 0").
+
+    Parameters:
+    - text: Content of the parfile as a string.
+
+    Returns:
+    - Dictionary with comment information, otherwise None.
+    """
+
+    # Get comment text
+    comment_text = ""
+    for line in text.splitlines():
+        if line.startswith("# Comment:"):
+            line = line.removeprefix("# Comment:").removeprefix(" ") # keep the indentation of nested keys
+            if line.startswith("["): # skip the title line
+                continue
+            comment_text += line + "\n"
+
+    # Parse as a yaml dictionary
+    try:
+        meta = yaml.safe_load(comment_text)
+    except yaml.YAMLError:
+        return None
+
+    return meta if isinstance(meta, dict) else None
 
 def estimate_minimal_obs_for_subint_snr(obs_snrs, n_subints, subint_snr, min_n_obs=5):
     """
@@ -172,6 +201,8 @@ class DealiasingPayload:
         }
 
     def get_summary_text(self):
+        """p.s., the text generated here is readable with yaml"""
+
         summary = self.get_summary()
         lines = []
         for key, value in summary.items():
