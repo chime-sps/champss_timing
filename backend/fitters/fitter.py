@@ -85,7 +85,7 @@ class CorrelationMatrix(CorrelationMatrix):
         ax.set_xticks(range(n))
         ax.set_xticklabels(labels, fontsize=min(10, fontsize + 1))
         ax.set_yticks(range(n))
-        ax.set_yticklabels(labels, fontsize=min(10, fontsize + 1))
+        ax.set_yticklabels(labels, fontsize=min(10, fontsize + 1), rotation=90)
 
         ax.set_xlim(-0.5, n - 0.5)
         ax.set_ylim(-0.5, n - 0.5)

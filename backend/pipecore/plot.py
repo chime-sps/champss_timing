@@ -19,7 +19,38 @@ class plot:
         self.toas = []
         self.toas_mjdint_idxed = {}
         self.label_colors = ["black", "darkblue", "darkred", "darkgreen", "darkgoldenrod"]
-        self.ignore_ephm_keys = ["INFO", "TIMEEPH", "T2CMETHOD", "DILATEFREQ", "DMDATA", "DMRES", "TRACK", "EPHEM", "UNITS", "RM", "JUMP"]
+        self.ignore_ephm_keys = [
+            "INFO", 
+            "TIMEEPH", 
+            "T2CMETHOD", 
+            "DILATEFREQ", 
+            "DMDATA", 
+            "DMRES", 
+            "TRACK", 
+            "EPHEM", 
+            "UNITS", 
+            "RM", 
+            "JUMP", 
+            "START", 
+            "FINISH", 
+            "TRES", 
+            "PLANET_SHAPIRO", 
+            "TZRMJD", 
+            "TZRSITE", 
+            "TZRFRQ",
+            "PHOFF", 
+            "DMEPOCH"
+        ]
+
+        # Parameters hidden in the table only when they are zero (e.g., a fixed proper motion from VLBI is still shown)
+        self.ignore_ephm_keys_if_zero = [
+            "PMRA", 
+            "PMDEC", 
+            "PX", 
+            "PBDOT", 
+            "A1DOT", 
+            "EDOT"
+        ]
 
         self.initialize()
 
@@ -330,6 +361,13 @@ class plot:
             label.set_verticalalignment("center")
     
     def diagnostic(self, savefig=None, show_ephms=True):
+        def is_zero(value):
+            """Whether a parameter value is zero (values that are not numbers, e.g., "None", are not zero)."""
+            try:
+                return float(value) == 0
+            except (TypeError, ValueError):
+                return False
+            
         plot_data = self.get_plot_data()
 
         # calculate xlim for residual plot
@@ -572,7 +610,10 @@ class plot:
             # Plot fitted_params as table
             table_data = []
             for key, value in plot_data["fitted_params"].items():
-                if key in self.ignore_ephm_keys:
+                if key in self.ignore_ephm_keys and key not in plot_data["unfreeze_params"]:
+                    continue
+
+                if key in self.ignore_ephm_keys_if_zero and key not in plot_data["unfreeze_params"] and is_zero(value):
                     continue
                 
                 if key.startswith("JUMP"):
