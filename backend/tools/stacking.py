@@ -24,6 +24,7 @@ from ..utils.data_quality import data_quality_utils
 from ..processing.dspsr_shutils import dspsr_shutils
 from ..processing.archive_shutils import archive_shutils
 from ..utils.stacked_data import StackedData, StackedDataMetadata
+from ..pipecore.config import load_parfile
 
 
 def _stack_worker(args):
@@ -448,7 +449,7 @@ class Stacking:
                 freq_hi=most_common_freqs[1],
                 dm=np.mean([meta["dm"] for meta in sf_meta[mask]]), 
                 period=np.mean([meta["period"] for meta in sf_meta[mask]]),
-                model=open(self.parfile, "r").read(), 
+                model=load_parfile(self.parfile)["text"], # keep line endings so that the md5 matches the parfile
                 ref_epoch=ref_epoch,
                 resample_phase_bins=self.resample_phase_bins,
                 remove_baseline=self.remove_baseline, 

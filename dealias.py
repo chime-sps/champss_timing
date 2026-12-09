@@ -174,7 +174,7 @@ logger.debug(f"Number of archives can be processed: {len(ar_list)}")
 n_files = min_n_obs * 2
 if args.n_files is not None:
     if args.n_files == 0: # use all available archives
-        n_files = len(ar_list)
+        n_files = len(ar_list) # TODO: When using all observations, consider to find the best backend by finding the expected SNR using all the data from the backend. 
         logger.info(f"Using all available archives: {n_files}")
     elif args.n_files < n_files: # cap on the user specified number of files
         n_files = args.n_files

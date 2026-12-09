@@ -39,9 +39,9 @@ class dealias:
         self.min_snr_per_subint = min_snr_per_subint
         self.n_bins = n_bins
         self.n_freqs = n_freqs
-        self.recent_threshold = recent_threshold
+        self.recent_threshold = recent_threshold # TODO: consider also check how and decide whether to retry by estimating how much SNR can be improved. 
         self.workspace = workspace
-        self.max_n_files = max_n_files
+        self.max_n_files = max_n_files # TODO: instead of just capping, maybe also consider a max SNR threshold which is more physically meaningful. 
         self.cleanup = cleanup
         self.logger = logger
         self.n_pools = n_pools

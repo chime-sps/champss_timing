@@ -516,7 +516,15 @@ class database:
                 json.loads(dealias_history[4]), 
                 {
                     "remark": "",
-                    "best_dm": {"optimized": False, "val": None, "err": None} # not recorded by earlier versions
+                    # not recorded by earlier versions
+                    "best_dm": {"optimized": False, "val": None, "err": None}, 
+                    "status": None, 
+                    "archive_ids": [], 
+                    "input_parfile": {"text": None, "md5": None}, 
+                    "output_parfile": None, # also None if dealiasing failed
+                    "trial_curve": {"alias_factor": [], "rms": []}, 
+                    "backend": [], 
+                    "settings": {}
                 }
             )
         }
