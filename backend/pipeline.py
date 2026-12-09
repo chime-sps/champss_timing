@@ -58,7 +58,7 @@ class TimingPipeline:
         workspace_cleanup : bool
             Clean up workspace after timing
         workspace_root : str
-            Root directory for temporary files (overridden by $SLURM_TMPDIR if available)
+            Root directory for temporary files (callers pass TimingSources.paths.workspace, which is $SLURM_TMPDIR/champss_timing in a SLURM job)
         update_notes : dict
             Notes of a timing source update, attached to the next timing info (with update_remark)
         update_remark : str
@@ -92,28 +92,11 @@ class TimingPipeline:
         self.n_pools = n_pools
         self.logger = logger
         self.workspace_root = workspace_root
-        self.tempfolder = "auto"
         self.workspace_cleanup = workspace_cleanup
         self.parfile_initial_tmp = None # temporary copy of the initial parfile recorded in database (see export_initial_parfile)
         self.timing_mode = timing_mode
         self.update_notes = update_notes
         self.update_remark = update_remark
-
-        # If slurm is used, set workspace to $SLURM_TMPDIR
-        if "SLURM_TMPDIR" in os.environ:
-            if os.environ["SLURM_TMPDIR"] != "" and os.path.isdir(os.environ["SLURM_TMPDIR"]):
-
-                # Set workspace and tempfolder
-                self.workspace_root = os.environ["SLURM_TMPDIR"] + "/champss_timing_workspace"
-                self.tempfolder = os.environ["SLURM_TMPDIR"] + "/champss_timing_tempfiles"
-                self.workspace_cleanup = False
-                logger.info(f"SLURM detected. Setting workspace to {self.workspace_root} and tempfolder to {self.tempfolder}")
-
-                # Create the directory if not exists
-                if not os.path.isdir(self.workspace_root):
-                    os.makedirs(self.workspace_root, exist_ok=True)
-                if not os.path.isdir(self.tempfolder):
-                    os.makedirs(self.tempfolder, exist_ok=True)
 
         # Objects
         self.db_hdl = self.source.database(logger=self.logger)
@@ -239,7 +222,6 @@ class TimingPipeline:
         if not os.path.isfile(self.source.paths.diagnostic_plot):
             # Update model for cached archives
             self.logger.debug(f"Updating model for all cached archives")
-            # self.archive_cache.update_model(jumps=self.toa_jumps, n_pools=self.n_pools, tempdir=self.tempfolder)
             self.archive_cache.update_model_internal(jumps=self.toa_jumps, n_pools=self.n_pools)
 
             # Create diagnostic plot

@@ -20,14 +20,15 @@ class TimingSourcesPaths:
         return asdict(self)
 
 class TimingSources(Mapping):
-    def __init__(self, source_dir="./timing_sources", config_file=DEFAULT_CONFIG_FILE, workspace="./__champss_timing__workspace", load_error=True, logger=logger()):
+    def __init__(self, source_dir="./timing_sources", config_file=DEFAULT_CONFIG_FILE, workspace=None, load_error=True, logger=logger()):
         """
         All timing sources in a source directory, together with the resources shared by them (master database, CLI config and workspace).
 
         Parameters:
         - source_dir: Directory containing the timing sources (one directory per pulsar) and the master database.
         - config_file: CLI config file (used if it exists in the current directory, otherwise looked up in source_dir; created in the current directory if not found).
-        - workspace: Root directory for temporary files (shared by all tools; each run creates its own subdirectory).
+        - workspace: Root directory for temporary files (shared by all tools; each run creates its own subdirectory). 
+          Default: $SLURM_TMPDIR/champss_timing when running in a SLURM job, otherwise ./__champss_timing__workspace.
         - load_error: Whether raise error when loading the CLI config fails. Passed to CLIConfig.
         - logger: Logger instance (default: logger()).
         """
@@ -37,6 +38,22 @@ class TimingSources(Mapping):
         # Find out which CLI config to use (note, not the per pulsar champss_timing.config)
         if not os.path.exists(config_file) and os.path.exists(os.path.join(source_dir, config_file)):
             config_file = os.path.join(source_dir, config_file) # the config file found in the source directory in some deployments
+
+        # If slurm is used, set workspace to $SLURM_TMPDIR (unless a workspace is given)
+        if workspace is None and "SLURM_TMPDIR" in os.environ:
+            if os.environ["SLURM_TMPDIR"] != "" and os.path.isdir(os.environ["SLURM_TMPDIR"]):
+
+                # Set workspace
+                workspace = os.environ["SLURM_TMPDIR"] + "/champss_timing"
+                logger.info(f"Running in SLURM environment. Setting workspace to {workspace}")
+
+                # Create the directory if not exists
+                if not os.path.isdir(workspace):
+                    os.makedirs(workspace, exist_ok=True)
+
+        # Default workspace
+        if workspace is None:
+            workspace = "./__champss_timing__workspace"
 
         # Set paths
         self.paths = TimingSourcesPaths(
