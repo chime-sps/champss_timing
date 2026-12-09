@@ -142,8 +142,11 @@ elif args.action == "from-stacked":
     best_dm = None
     best_af = None
     if args.stackfile is not None:
+        logger.info(f"Loading stacked data from stackfile: {args.stackfile}")
         stacked_data = StackedData.load(args.stackfile)
     elif args.psr is not None:
+        logger.info(f"Loading stacked data for pulsar: {args.psr}")
+
         # Load source
         source = sources.load(args.psr)
 
@@ -174,17 +177,21 @@ elif args.action == "from-stacked":
 
     # Dealias at best_af
     if best_af is not None and best_af != 0:
+        logger.info(f"Dealiasing stacked data at {best_af} phase(s) per day. ")
         stacked_data.dealiasing(alias_factor=float(best_af))
 
     # Re-dedisperse at best_dm
     if best_dm is not None:
+        logger.info(f"Re-dedispersing stacked data at DM={best_dm}.")
         stacked_data.dedisperse(dm=best_dm)
 
     # Create template
+    logger.info("Creating template from stacked data.")
     template = get_template_from_stacked_data(stacked_data)
 
     # Center
     if args.center and not args.interactive:
+        logger.info("Centering the template.")
         template.center()
 
     # Save template
@@ -193,6 +200,7 @@ elif args.action == "from-stacked":
 
     # Run interactive fitting if requested
     if args.interactive:
+        logger.info("Running interactive fitting on the template.")
         run_paas(args.output, args.output, args.center, logger)
 
 elif args.action == "center":
