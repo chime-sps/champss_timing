@@ -99,6 +99,9 @@ class TimingModelMerger:
         self.logger.debug("Creating a backup before merging.")
         snapshot_name = self.source.backups.backup()
         snapshot_path = self.source.backups.get_zip_path(snapshot_name)
+        
+        # Lock the source while merging
+        self.source.lock("merge", snapshot_name)
 
         try:
             # Notes to be attached to the first rerun timing info
@@ -145,7 +148,15 @@ class TimingModelMerger:
             # Restore the timing source from the snapshot if the merge fails
             self.logger.error(f"Merge failed. Restoring timing source from snapshot {snapshot_name} at {snapshot_path}. ")
             self.source.backups.restore(snapshot_name)
+
+            # Unlock the timing source after restoring from the snapshot
+            self.logger.debug(f"Unlocking timing source: {self.source.paths.lock}")
+            self.source.unlock()
+
             raise
+
+        # Unlock the timing source after the merge completes successfully
+        self.source.unlock()
 
         return n_timed, snapshot_path
 

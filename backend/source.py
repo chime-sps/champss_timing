@@ -1,5 +1,7 @@
 import os
+import json
 import shutil
+import socket
 import zipfile
 import time
 from datetime import datetime
@@ -44,6 +46,10 @@ def is_template_valid(template):
     except Exception:
         return False, None
 
+class TimingSourceLockedError(RuntimeError):
+    """Raised when loading a timing source that is locked by an unfinished operation."""
+    pass
+
 @dataclass
 class TimingSourcePaths:
     """A dataclass contains paths related to a timing source."""
@@ -55,6 +61,7 @@ class TimingSourcePaths:
     parfile_bakdir: str
     archive_cache: str
     backup: str
+    lock: str
     diagnostic_plot: str
     realtime_diagnostic_plot: str
     checker_results: str
@@ -192,6 +199,14 @@ class TimingSourceSnapshots:
         if not os.path.isfile(snapshot_path):
             raise FileNotFoundError(f"Snapshot not found: {snapshot_path}")
 
+        # Remove leftover SQLite journals from the last database transaction
+        # ^ to avoid SQLite from rolling the journal back into the restored database at the next connection and corrupt it
+        for file_path in self.files:
+            for suffix in ("-journal", "-wal", "-shm"):
+                if os.path.isfile(file_path + suffix):
+                    os.remove(file_path + suffix)
+                    self.logger.debug(f"Removed leftover database journal: {file_path + suffix}", layer=1)
+
         # Restore files
         with zipfile.ZipFile(snapshot_path, 'r') as zipf:
             arcnames = zipf.namelist()
@@ -295,7 +310,14 @@ class TimingSourceSnapshots:
         return snapshots
 
 class TimingSource:
-    def __init__(self, psrdir, logger=logger()):
+    def __init__(self, psrdir, force=False, logger=logger()):
+        """
+        Parameters:
+        - psrdir: Pulsar directory.
+        - force: Load the timing source even if it is locked by an unfinished operation (e.g., to restore it).
+        - logger: Logger instance.
+        """
+
         self.psrdir = psrdir
         self.logger = logger
 
@@ -315,6 +337,7 @@ class TimingSource:
             parfile_bakdir=f"{self.psrdir}/parfile_bak", # legacy from pipeline v2: only read to migrate initial_parfile.bak from previous pipeline versions
             archive_cache=f"{self.psrdir}/__champss_archive_cache__",
             backup=f"{self.psrdir}/backup",
+            lock=f"{self.psrdir}/champss_timing.lock",
             diagnostic_plot=f"{self.psrdir}/champss_diagnostic.pdf",
             realtime_diagnostic_plot=f"{self.psrdir}/realtime_diagnostics.pdf",
             checker_results=f"{self.psrdir}/checker_results.pkl",
@@ -336,9 +359,64 @@ class TimingSource:
             logger=self.logger
         )
 
+        # Refuse to load a timing source left in an inconsistent state by an unfinished operation (unless forced, e.g., to restore it)
+        lock = self.get_lock()
+        if lock is not None:
+            if not force:
+                self.logger.error(f"Timing source {self.psr} is locked by an unfinished operation:")
+                for key, value in lock.items():
+                    self.logger.error(f"{key}: {value}")
+                raise TimingSourceLockedError(f"Timing source {self.psr} is locked by an unfinished operation.")
+            else:
+                self.logger.warning(f"Loaded timing source {self.psr} despite it being locked by an unfinished operation.")
+
         # Initialize blank dicts for data and jumps
         self.data = {}
         self.jumps = {}
+
+    def lock(self, action, snapshot=None):
+        """
+        Lock the timing source while an operation modifies it so that it cannot be loaded by default. 
+
+        Parameters:
+        - action: Name of the operation (e.g., "update" and "merge").
+        - snapshot: Name of the snapshot taken before the operation (to restore if it does not finish).
+        """
+
+        # Check if the timing source is already locked
+        if self.get_lock() is not None:
+            raise TimingSourceLockedError(f"Timing source {self.psr} is already locked ({self.paths.lock}).")
+
+        # Write info to the lock file
+        with open(self.paths.lock, "w") as f:
+            json.dump({
+                "action": action,
+                "snapshot": snapshot,
+                "started": time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()),
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "slurm_job_id": os.environ.get("SLURM_JOB_ID")
+            }, f, indent=4)
+        self.logger.debug(f"Locked for {action}: {self.paths.lock}", layer=1)
+
+    def unlock(self):
+        """Remove the lock after the operation finishes. Do nothing if the lock file does not exist."""
+        
+        if os.path.isfile(self.paths.lock):
+            os.remove(self.paths.lock)
+            self.logger.debug(f"Lock removed: {self.paths.lock}", layer=1)
+
+    def get_lock(self):
+        """Get the lock information as a dict if the timing source is locked, otherwise None."""
+
+        if not os.path.isfile(self.paths.lock):
+            return None
+        
+        try:
+            with open(self.paths.lock, "r") as f:
+                return json.load(f)
+        except Exception:
+            return {} # locked, but the lock file is unreadable
 
     def add_obs(self, path, label, rcvr, mjd):
         """

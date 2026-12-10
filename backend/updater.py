@@ -161,6 +161,9 @@ class TimingSourceUpdater:
         # Trigger a backup
         snapshot_name = self.source.backups.backup(cache="move")
         snapshot_path = self.source.backups.get_zip_path(snapshot_name) # the archive cache is moved to the snapshot so that all archives will be reprocessed
+        
+        # Lock the timing source while updating
+        self.source.lock("update", snapshot_name)
 
         try:
             # Update timing source
@@ -172,7 +175,16 @@ class TimingSourceUpdater:
             # Restore the timing source from the snapshot if the update fails
             self.logger.error(f"Update failed. Restoring timing source from snapshot {snapshot_name}. ")
             self.source.backups.restore(snapshot_name)
+
+            # Unlock the timing source after restoring from the snapshot
+            self.logger.debug(f"Unlocking timing source: {self.source.paths.lock}")
+            self.source.unlock()
+
             raise
+
+        # Unlock 
+        # ^ doing thisbefore removing the old archive cache so that a kill while removing it leaves no lock on a finished update
+        self.source.unlock()
 
         # Remove the old archive cache to save disk space
         self.source.backups.remove_cache(snapshot_name)

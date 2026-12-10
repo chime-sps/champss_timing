@@ -52,6 +52,7 @@ if __name__ == "__main__":
             "update": "Update the initial parfile and/or template of a timing source.",
             "merge": "Merge a timing model (e.g., dealiased solution) and rerun timing from where it was fitted.",
             "truncate": "Truncate source database.",
+            "restore": "Restore a timing source from a snapshot (e.g., after an update or merge that did not finish).",
             "config": "Setup, show, or edit the configuration file.",
         },
         "Diagnostics": {

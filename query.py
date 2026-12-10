@@ -2,6 +2,7 @@ import sys
 import argparse
 import contextlib
 from cli.source import TimingSources
+from backend.source import TimingSourceLockedError
 from cli.query import PSRInfo
 
 # Load timing sources
@@ -47,7 +48,7 @@ try:
                 output = psr_info.get_toas()
             else:
                 raise ValueError(f"Unknown query type: {args.query}")
-except LookupError as e:
+except (LookupError, TimingSourceLockedError) as e:
     print(e, file=sys.stderr)
     sys.exit(1)
 

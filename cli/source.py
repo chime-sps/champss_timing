@@ -97,7 +97,7 @@ class TimingSources(Mapping):
             if os.path.isdir(self.get_psrdir_path(name)) and not name.startswith(("__", "."))
         )
 
-    def load(self, psr, with_data=False, validate=False, tm_hdl=None):
+    def load(self, psr, with_data=False, validate=False, tm_hdl=None, force=False):
         """
         Load a timing source with its jumps and observations (if with_data is True).
 
@@ -106,13 +106,14 @@ class TimingSources(Mapping):
         - with_data: If True, also add the observations from the master database.
         - validate: If True, validate the timing source (raise an error if invalid).
         - tm_hdl: Master database handle to query (default: create a new connection in read-only mode).
+        - force: Load the timing source even if it is locked by an unfinished operation (otherwise raise TimingSourceLockedError), e.g., to restore it.
 
         Returns:
         - TimingSource object for the specified pulsar.
         """
 
         # Initialize timing source
-        source = TimingSource(self.get_psrdir_path(psr), logger=self.logger.copy())
+        source = TimingSource(self.get_psrdir_path(psr), force=force, logger=self.logger.copy())
 
         # Add jumps to the timing source
         for bknd, bknd_info in self.backends.items():

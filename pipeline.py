@@ -6,6 +6,7 @@ import argparse
 from backend.pipeline import TimingPipeline
 from backend.utils import logger
 from cli.source import TimingSources
+from backend.source import TimingSourceLockedError
 
 import ssl
 ssl._create_default_https_context = ssl._create_unverified_context  # To avoid SSL error on Narval
@@ -63,7 +64,11 @@ with sources.masterdb(readonly=True) as tm_hdl:
             continue
 
         # Query master db
-        source = sources.load(pulsar, with_data=True, tm_hdl=tm_hdl)
+        try:
+            source = sources.load(pulsar, with_data=True, tm_hdl=tm_hdl)
+        except TimingSourceLockedError as e:
+            logger.error(str(e)) # e.g., an update killed before it finished: skip until restored
+            continue
 
         # Check if model exists
         if not os.path.exists(source.paths.parfile):

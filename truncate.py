@@ -9,6 +9,7 @@ from backend.datastores.database import database
 from backend.pipecore.config import write_parfile
 from backend.utils.utils import utils
 from cli.source import TimingSources
+from backend.source import TimingSourceLockedError
 
 # Initialize parameters
 sources = TimingSources(load_error=False)
@@ -85,7 +86,11 @@ for pulsar in pulsars:
         print(f"Skipping truncation for {pulsar}. Pulsar directory does not exist.")
         continue
 
-    source = sources.load(pulsar)
+    try:
+        source = sources.load(pulsar)
+    except TimingSourceLockedError as e:
+        utils.print_warning(f"Skipping truncation for {pulsar}. {e}")
+        continue
     db_path = source.paths.db
     parfile_path = source.paths.parfile
     ar_cache_path = source.paths.archive_cache
