@@ -46,6 +46,9 @@ class TemplateWriter:
         self.archive = psrchive.Archive.load(self.filename)
         self.subint = self.archive.get_Integration(0)
 
+        # Ensure the centre frequency of the archive matches the frequency of its (single) channel
+        self.archive.set_centre_frequency(self.subint.get_centre_frequency(0))
+
     def write(self, data, interpolate=False):
         """
         Write the data to the archive.
@@ -57,7 +60,8 @@ class TemplateWriter:
         if len(data) != 512:
             if interpolate:
                 # Interpolate the data to 512 samples
-                data = np.interp(np.linspace(0, len(data), 512), np.arange(len(data)), data)
+                n = len(data)
+                data = np.interp((np.arange(512) + 0.5) * n / 512 - 0.5, np.arange(n), data, period=n)
             else:
                 raise ValueError("Data must be a numpy array with length of 512. Use interpolate=True to interpolate the data.")
             
