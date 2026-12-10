@@ -306,9 +306,12 @@ class TimingPipeline:
             # Save TOAs to timing database
             self.logger.debug(f"Saving TOAs -> database")
             for this_res in prep_res["done"]:
-                if(self.commit_toas(this_res["tim"], ar_list_untimed) == 0):
+                if(self.commit_toas(this_res["tim"], ar_list_untimed, commit=False) == 0):
                     self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
-                    self.commit_toas_placeholder(this_res["ar"]["path"])
+                    self.commit_toas_placeholder(this_res["ar"]["path"], commit=False)
+
+            # Commit
+            self.db_hdl.commit()
 
         # Log failed archives (no placeholder so that they will be retried in the next run)
         if len(prep_res["failed"]) > 0:
@@ -714,7 +717,7 @@ class TimingPipeline:
             notes = notes
         )
     
-    def commit_toas(self, timfile, ar_list):
+    def commit_toas(self, timfile, ar_list, commit=True):
         """
         Insert TOAs from a .tim file into the database.
 
@@ -724,6 +727,8 @@ class TimingPipeline:
             Path to the .tim file.
         ar_list : list
             List of archive information.
+        commit : bool, optional
+            Whether to commit the inserted TOAs to the database immediately (default is True).
 
         Returns
         -------
@@ -786,14 +791,15 @@ class TimingPipeline:
                 notes = {
                     "label": ar_info["label"], 
                     "rcvr": ar_info["rcvr"]
-                }
+                }, 
+                commit=commit
             )
 
             n_inserted += 1
 
         return n_inserted
         
-    def commit_toas_placeholder(self, archive):
+    def commit_toas_placeholder(self, archive, commit=True):
         """
         Insert an invalid TOA record for the given archive into the database.
 
@@ -801,6 +807,9 @@ class TimingPipeline:
         ----------
         archive : str
             Path to the archive file.
+
+        commit : bool, optional
+            Whether to commit the inserted TOA to the database immediately (default is True).
         """
 
         self.db_hdl.insert_toa(
@@ -810,7 +819,8 @@ class TimingPipeline:
             toa_err = 0, 
             telescope = "", 
             raw_tim = "", 
-            notes = {"remark": "INVALID_TOA"}
+            notes = {"remark": "INVALID_TOA"},
+            commit=commit
         )
 
 
