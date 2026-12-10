@@ -113,6 +113,10 @@ class pint_handler():
         if np.sum(self.t_mask) != len(self.t):
             self.logger.warning("Rerunning filter will not retain previous TOA mask. Restoring initial TOA mask.")
 
+        # Subtract residuals by their median
+        p0 = 1 / f0
+        resids_vals = (resids_vals - stats_utils.circmedian(resids_vals, high=p0/2, low=-p0/2) + p0/2) % p0 - p0/2
+
         # EM filter (with fallback to MAD filter)
         try:
             t_mask = self.em_filter(t_mask, resids_vals, f0)
@@ -120,8 +124,15 @@ class pint_handler():
             self.logger.info(f"Falling back to MAD filter. Reason: {reason}", layer=1)
             t_mask = self.mad_filter(t_mask, resids_vals, resids_errs, f0)
 
-        # Sanity check: do not filter out TOAs within 3% of phase
-        t_mask |= np.abs(resids_vals) < 0.03 / f0
+        # Sanity check: do not filter out TOAs within min(
+        #   max(
+        #       3 x the scatter of the last fit (i.e., TRES), 
+        #       3 x the median TOA error
+        #   ), 
+        #   most 3% of phase
+        # )
+        tres = self.m.TRES.quantity.to_value(u.s) if self.m.TRES.value is not None else 0
+        t_mask |= np.abs(resids_vals) < min(3 * max(tres, np.median(resids_errs)), 0.03 / f0)
 
         # Sanity check: do not filter out TOAs with larger error but still close enough in terms of residuals:
         #     residuals relative to the spin period (1.5 std) AND errors (1.5 sigma error)
@@ -330,6 +341,7 @@ class pint_handler():
             return mask
 
         # Subtract residuals by their median
+        # (we keep this seperate from the subtraction in pint_handler.filter since this can refine the centering in each iteration)
         p0 = 1/f0
         vals = vals + p0 / 2
         vals = (vals - stats_utils.circmedian(vals[mask], high=p0) + p0 / 2) % p0 - p0 / 2
