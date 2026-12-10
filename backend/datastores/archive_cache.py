@@ -49,6 +49,50 @@ def _archive_cache__pint_update_model(ar, parfile, jumps):
 
     return ar['filename'], ei.get_model_installed_amps().tolist()
 
+def _archive_cache__prepare_archive_worker(args):
+    '''
+    Copy an archive to the cache and read the archive information to be inserted into the database.
+    '''
+
+    # Unpack payload
+    filename, rcvr, cache_dir, template = args
+
+    # Copy archive to cache
+    shutil.copyfile(filename, f"{cache_dir}/{utils.get_archive_id(filename)}")
+
+    # Read archive
+    archive_hdl = ArchiveReader(filename)
+    amps = archive_hdl.get_amps()
+
+    # Calculate matched filter SNR
+    if template is None:
+        snr = 0
+        normaltest_p = 0
+    else:
+        mf_snr = MatchedFilterSNR(amps, template)
+        snr = mf_snr.compute()
+        normaltest_p = mf_snr.normaltest()[1]
+
+    # Get the coordinate of the observations
+    obs_coords = archive_hdl.get_obs_coordinates()
+
+    return {
+        "filename": utils.get_archive_id(filename),
+        "psr_amps": amps,
+        "psr_snr": snr,
+        "notes": {
+            "md5": archive_cache.get_md5(filename),
+            "rcvr": rcvr,
+            "freq": archive_hdl.get_freq(),
+            "site": archive_hdl.get_telescope(),
+            "ra_deg": obs_coords[0],
+            "dec_deg": obs_coords[1],
+            "init_epoch": archive_hdl.get_epoch(),
+            "init_amps": amps,
+            "normaltest_p": normaltest_p
+        }
+    }
+
 class archive_cache:
     def __init__(self, psr_dir, db_hdl=None, db_path=None, logger=logger()):
         self.db_hdl = db_hdl
@@ -78,20 +122,45 @@ class archive_cache:
             if not os.path.exists(f"{self.cache_dir}/{ar['filename']}"):
                 self.logger.warning(f"Archive {ar['filename']} not found in cache. Please resolve this issue manually. Maybe the cache was deleted and needs to be created manually.")
         
-    def add_archive(self, filename, rcvr="unknown"):
-        if not os.path.exists(filename):
-            raise Exception(f"Archive {filename} does not exist.")
-        self.logger.debug(f"Adding archive {filename} to cache...")
+    def add_archive(self, filename, rcvr="unknown", commit=True):
+        """Shortcut to add a single archive to the cache and database."""
+        self.add_archives([filename], [rcvr], n_pools=1, commit=commit)
 
-        # copy archive to cache
-        self.logger.debug(f"{filename} -> archive cache", layer=1)
-        shutil.copyfile(filename, f"{self.cache_dir}/{self.utils.get_archive_id(filename)}")
+    def add_archives(self, filenames, rcvrs, n_pools=1, commit=True):
+        '''Add multiple archives to the cache and database.'''
 
-        # insert archive info to database
-        self.logger.debug(f"{filename} -> database", layer=1)
-        self.db_insert_archive_info(filename, rcvr)
+        # Ensure all input files exist
+        for filename in filenames:
+            if not os.path.exists(filename):
+                raise Exception(f"Archive {filename} does not exist.")
+        
+        if len(filenames) == 0:
+            return
 
-    def get_md5(self, filename):
+        # Get template from database
+        template = self.db_hdl.get_config("__template:amps")
+        template = None if template is None else json.loads(template)
+
+        # Copy to cache and read archive information
+        args = [(filename, rcvr, self.cache_dir, template) for filename, rcvr in zip(filenames, rcvrs)]
+        n_pools = max(1, min(n_pools, len(args)))
+        self.logger.debug(f"Adding {len(args)} archive(s) to cache and database using {n_pools} process(es)...")
+        if n_pools > 1:
+            with Pool(processes=n_pools) as pool:
+                rows = list(tqdm.tqdm(pool.imap(_archive_cache__prepare_archive_worker, args), total=len(args)))
+        else:
+            rows = [_archive_cache__prepare_archive_worker(arg) for arg in tqdm.tqdm(args)]
+
+        # Insert archive information to database
+        for filename, row in zip(filenames, rows):
+            self.logger.debug(f"{filename} -> archive cache and database", layer=1)
+            self.db_hdl.insert_archive_info(**row, commit=False)
+
+        if commit:
+            self.db_hdl.conn.commit()
+
+    @staticmethod
+    def get_md5(filename):
         md5 = hashlib.md5()
 
         with open(filename, "rb") as f:
@@ -265,41 +334,6 @@ class archive_cache:
 
         self.logger.info(f"Applied quality checks. {len(res['good'])}/{len(ar_list)} archives passed the checks. ", layer=1)
         return res
-
-    def db_insert_archive_info(self, filename, rcvr):
-        archive_hdl = ArchiveReader(filename)
-
-        # Calculate matched filter SNR
-        amps = archive_hdl.get_amps()
-        prof_templ = self.db_hdl.get_config("__template:amps")
-        if prof_templ is None:
-            snr = 0
-            normaltest_p = 0
-        else:
-            mf_snr = MatchedFilterSNR(amps, json.loads(prof_templ))
-            snr = mf_snr.compute()
-            normaltest_p = mf_snr.normaltest()[1]
-
-        # Get the coordinate of the observations
-        obs_coords = archive_hdl.get_obs_coordinates()
-
-        self.db_hdl.insert_archive_info(
-            filename = self.utils.get_archive_id(filename), 
-            psr_amps = archive_hdl.get_amps(), 
-            # psr_snr = archive_hdl.get_snr(), 
-            psr_snr = snr, 
-            notes = {
-                "md5": self.get_md5(filename), 
-                "rcvr": rcvr, 
-                "freq": archive_hdl.get_freq(), 
-                "site": archive_hdl.get_telescope(), 
-                "ra_deg": obs_coords[0],
-                "dec_deg": obs_coords[1],
-                "init_epoch": archive_hdl.get_epoch(), 
-                "init_amps": archive_hdl.get_amps(), 
-                "normaltest_p": normaltest_p
-            }
-        )
 
     def db_commit(self):
         self.db_hdl.conn.commit()

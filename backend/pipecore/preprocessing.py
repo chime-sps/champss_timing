@@ -96,12 +96,18 @@ class preprocessing():
                     self.logger.error(f"Preprocessing failed for {ar['path']}: {e}")
                     failed.append({"ar": ar, "reason": str(e)})
 
+        # Get a list of newly processed archives
+        archives_ready_filenames = []
+        archives_ready_rcvrs = []
+        for ar, f, cached in processed:
+            if not cached or not self.archive_cache.archive_info_exists(f):
+                archives_ready_filenames.append(f"{f}.clfd.FTp")
+                archives_ready_rcvrs.append(ar["rcvr"])
+
         # Save newly processed archives to cache and database 
         # (also for cached archives without archive info, e.g., after the database was deleted)
         self.logger.debug("Saving and caching archive information... ")
-        for ar, f, cached in processed:
-            if not cached or not self.archive_cache.archive_info_exists(f):
-                self.archive_cache.add_archive(f"{f}.clfd.FTp", ar["rcvr"])
+        self.archive_cache.add_archives(archives_ready_filenames, archives_ready_rcvrs, n_pools=self.n_pools)
 
         return {
             "done": [{"ar": ar, "tim": f"{f}.clfd.FTp.tim"} for ar, f, _ in processed],
