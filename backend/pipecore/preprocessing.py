@@ -167,12 +167,11 @@ class preprocessing():
             self.psrchive.dedisperse(fs_no_filterbank, f"{self.workspace}/pulsar.par.initial")
 
         # Convert filterbank to ar as needed.
-        fs = list(fs)
-        for i, f in enumerate(fs):
-            if f.endswith(".fil"):
-                self.logger.debug(f"Converting {f} -> {f}.ar... ")
-                self.dspsr_shutils.fil2ar(f, f, f"{self.workspace}/pulsar.par.initial")
-                fs[i] = f"{f}.ar"
+        fs_filterbank = [f for f in fs if f.endswith(".fil")]
+        if len(fs_filterbank) > 0:
+            self.logger.debug(f"Converting {len(fs_filterbank)} filterbank files -> .ar... ")
+            self.dspsr_shutils.fil2ar_many(fs_filterbank, fs_filterbank, f"{self.workspace}/pulsar.par.initial")
+        fs = [f"{f}.ar" if f.endswith(".fil") else f for f in fs]
 
         # Zap back channels and run clfd
         self.logger.debug("Zapping bad channels...")
