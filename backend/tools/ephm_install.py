@@ -4,7 +4,6 @@ import copy
 import numpy as np
 import pint.toa
 from pint.models import get_model
-from pint.polycos import Polycos
 from ..utils.correlation import fourier_shifts
 
 class EphmInstall:
@@ -52,6 +51,7 @@ class EphmInstall:
                 ), abs_phase=True
             )
         elif meth == "polycos":
+            from pint.polycos import Polycos
             p = Polycos.generate_polycos(model, self.epoch-0.0208333333, self.epoch+0.0208333333, self.site, 3599.9999999999998, 12, self.freq)
             return p.eval_abs_phase(self.epoch)
         else:
