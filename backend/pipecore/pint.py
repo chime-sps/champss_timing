@@ -11,7 +11,6 @@ from ..fitters.mcmc import MCMCFitter
 from ..fitters.clustering import ClusteringFitter
 
 # Other packages
-from multiprocessing import Pool
 from scipy.stats import f as f_stats
 from scipy.stats import median_abs_deviation, norm
 from astropy.coordinates import SkyCoord
@@ -119,7 +118,7 @@ class pint_handler():
             t_mask = self.em_filter(t_mask, resids_vals, f0)
         except EMFilterFallback as reason:
             self.logger.info(f"Falling back to MAD filter. Reason: {reason}", layer=1)
-            t_mask = self.mad_filter(t_mask, resids_vals, resids_errs)
+            t_mask = self.mad_filter(t_mask, resids_vals, resids_errs, f0)
 
         # Sanity check: do not filter out TOAs within 3% of phase
         t_mask |= np.abs(resids_vals) < 0.03 / f0
@@ -152,7 +151,7 @@ class pint_handler():
         Args:
             mask (np.ndarray): Current mask of TOAs.
             vals (np.ndarray): Residual values of TOAs.
-            errs (np.ndarray): Errors of TOAs.
+            f0 (float): Spin frequency of the pulsar.
             threshold (float): Probability threshold for considering a TOA as inlier.
             n_iter (int): Number of EM iterations.
 
@@ -170,7 +169,7 @@ class pint_handler():
             raise EMFilterFallback("Uniform distribution has zero width.")
 
         # Initial guess for Gaussian distribution
-        mu, sigma = 0, vals[mask].std() / 2
+        mu, sigma = stats_utils.circmedian(vals[mask], high=0.5 / f0, low=-0.5 / f0), median_abs_deviation(vals[mask], scale='normal')
 
         # Initial guess for the fraction of toas that are gaussian
         f_gau = 0.5
@@ -306,7 +305,7 @@ class pint_handler():
 
         return self.error_filter(new_mask, vals, errs, z_score=z_score, max_iters=max_iters-1)
     
-    def mad_filter(self, mask, vals, errs, threshold=3, max_iters=3): # mad is the robust estimate of std dev. thres of 3 corresponds to 99.7% confidence interval
+    def mad_filter(self, mask, vals, errs, f0, threshold=3, max_iters=3): # mad is the robust estimate of std dev. thres of 3 corresponds to 99.7% confidence interval
         '''
         Filtering TOAs based on their residuals using the MAD.
 
@@ -314,6 +313,7 @@ class pint_handler():
             mask (np.ndarray): Current mask of TOAs.
             vals (np.ndarray): Residual values of TOAs.
             errs (np.ndarray): Errors of TOAs.
+            f0 (float): Spin frequency of the pulsar.
             threshold (float): Z-score threshold for outlier detection.
             max_iters (int): Maximum number of iterations for the filtering process.
 
@@ -325,6 +325,11 @@ class pint_handler():
         if mask.sum() < 5:
             self.logger.debug("Less than 5 TOAs remaining. Skipping MAD filter.")
             return mask
+
+        # Subtract residuals by their median
+        p0 = 1/f0
+        vals = vals + p0 / 2
+        vals = (vals - stats_utils.circmedian(vals[mask], high=p0) + p0 / 2) % p0 - p0 / 2
 
         # Normalize residuals by their errors
         vals_norm = vals / errs
@@ -358,7 +363,7 @@ class pint_handler():
         if max_iters <= 1 or np.array_equal(new_mask, mask):
             return new_mask
 
-        return self.mad_filter(new_mask, vals, errs, threshold=threshold, max_iters=max_iters-1)
+        return self.mad_filter(new_mask, vals, errs, f0, threshold=threshold, max_iters=max_iters-1)
     
     def f_test(self, additional_params, p_value_threshold=0.05, beamsize=0.87376064): # chime beam size
         # Ref: [1] https://sites.duke.edu/bossbackup/files/2013/02/NonLinSummary.pdf

@@ -25,6 +25,33 @@ class stats_utils:
         return median_abs_deviation(data, scale='normal')
 
     @staticmethod
+    def circmedian(x, high=2*np.pi, low=0):
+        """
+        Calculate the circular median of an array (i.e., similar to scipy.stats.circmean).
+
+        Parameters
+        ----------
+        x : array_like
+            The input data.
+        high : float
+            The upper bound of the circular range.
+        low : float, optional
+            The lower bound of the circular range. Default is 0.
+
+        Returns
+        -------
+        float
+            The circular median of the data.
+        """
+
+        p = high - low
+        xs = np.sort((x - low) % p)
+        gaps = np.diff(xs, append=xs[0] + p)
+        cut = xs[(np.argmax(gaps) + 1) % len(xs)]
+
+        return (np.median((xs - cut) % p) + cut) % p + low
+
+    @staticmethod
     def mad_to_stdev(mad):
         """
         Convert median absolute deviation to standard deviation
