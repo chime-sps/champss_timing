@@ -122,13 +122,13 @@ class pint_handler():
 
         # Sanity check: do not filter out TOAs within 3% of phase
         t_mask |= np.abs(resids_vals) < 0.03 / f0
-        
-        # Error filter
-        t_mask = self.error_filter(t_mask, resids_vals, resids_errs)
 
         # Sanity check: do not filter out TOAs with larger error but still close enough in terms of residuals:
         #     residuals relative to the spin period (1.5 std) AND errors (1.5 sigma error)
         t_mask |= (np.abs(resids_vals) < 3 * np.std(resids_vals[t_mask])) & (np.abs(resids_vals) < 1.5 * resids_errs)
+
+        # Error filter
+        t_mask = self.error_filter(t_mask, resids_vals, resids_errs)
 
         # Save the "robust" TOA mask before applying the latest TOA sanity check
         self.t_mask_robust = t_mask.copy()
@@ -284,6 +284,9 @@ class pint_handler():
         # Sanity check for threshold: never cut below 5 times of median error
         # p.s., errs_log = log(err) - log(med) = log(err/med) -> log(5) is err/med = 5. 
         mad_threshold = max(mad_threshold, np.log10(5))
+
+        # # Sanity check for threshold: always cut above 10 times of median error (the MAD threshold gets loose when errors spread widely)
+        # mad_threshold = min(mad_threshold, np.log10(10))
 
         # Get this mask
         this_mask = (errs_log < mad_threshold)
