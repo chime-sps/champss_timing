@@ -9,8 +9,9 @@ from dataclasses import dataclass, fields, asdict
 
 from backend.utils.utils import utils
 from backend.utils.logger import logger
+from backend.utils.tempfile import TempDir
 from backend.pipecore.config import load_template
-from backend.datastores.database import database
+from backend.datastores.database import database, quicklook_db
 from backend.datastores.archive_cache import archive_cache
 
 def is_parfile_valid(parfile):
@@ -233,6 +234,60 @@ class TimingSourceSnapshots:
 
         self.logger.info(f"Snapshot restored: {snapshot_name} ({snapshot_path})")
 
+    def quicklook(self, snapshot_name, out=None):
+        """
+        Quick look at a snapshot. 
+
+        Parameters:
+        snapshot_name: The name of the snapshot.
+        out: The directory to extract the database file to. If None, will not save the extracted database file.
+
+        Returns:
+        A tuple containing:
+        - The path to the extracted database file.
+        - The list of all files in the snapshot archive.
+        - A boolean indicating whether the archive cache is included in the snapshot.
+        """
+
+        snapshot_path = self.get_zip_path(snapshot_name)
+
+        # Check if the snapshot exists
+        if not os.path.isfile(snapshot_path):
+            raise FileNotFoundError(f"Snapshot not found: {snapshot_path}")
+
+        # Check if the cache is included in the snapshot
+        cache_path = self.get_cache_path(snapshot_name)
+        cache = os.path.isdir(cache_path)
+
+        # Get database and a list of files in the snapshot archive
+        with TempDir() as tmpdir:
+            if out is None:
+                out = tmpdir
+
+            with zipfile.ZipFile(snapshot_path, 'r') as zipf:
+                # Get the list of files in the snapshot archive
+                arcnames = zipf.namelist()
+
+                # Get the name of the database file within the archive
+                db_arcname = os.path.relpath(self.paths.db, self.psrdir)
+
+                # Check if the database file exists in the archive
+                if db_arcname not in arcnames:
+                    raise FileNotFoundError(f"Database file not found in snapshot: {db_arcname}")
+
+                # Extract database
+                db_path = zipf.extract(db_arcname, out)
+
+                # Sumamrize the database
+                summary = quicklook_db(db_path)
+                
+        return {
+            "db": db_path,
+            "summary": summary,
+            "files": arcnames,
+            "cache": cache
+        }
+
     def remove_cache(self, snapshot_name, skip_if_not_exist=True):
         """
         Remove the archive cache of a snapshot (if any)
@@ -277,12 +332,16 @@ class TimingSourceSnapshots:
         
         self.logger.info(f"Snapshot removed: {snapshot_name} ({snapshot_path})") # Log the removed snapshot path
 
-    def list(self):
+    def list(self, reverse=False):
         """
         List all snapshots.
 
+        Parameters:
+        - reverse: If True, list snapshots from newest to oldest. Default is False (oldest first).
+
         Returns:
         A list of tuples containing the snapshot name and its corresponding date: (snapshot_name, date)
+        Sorted by date, oldest first by default. Use reverse=True to get newest first.
         """
 
         # Check if backup directory exists
@@ -305,7 +364,7 @@ class TimingSourceSnapshots:
                 continue
 
         # Sort snapshots by date
-        snapshots = sorted(snapshots, key=lambda s: s[1])
+        snapshots = sorted(snapshots, key=lambda s: s[1], reverse=reverse)
 
         return snapshots
 

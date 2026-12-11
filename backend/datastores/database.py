@@ -29,6 +29,58 @@ def format_notes(data, defaults):
 
     return formatted
 
+def quicklook_db(db_path):
+    """
+    Quicklook at what's in a timing database. 
+
+    Parameters
+    ----------
+    db_path : str
+        Path to the timing database.
+
+    Returns
+    -------
+    tuple
+        (number of timing entries, latest fitted MJD, dictionary of the updates recorded)
+        Returns None if the database does not exist.
+    """
+
+    # Check if database exists
+    if db_path is None or not os.path.isfile(db_path):
+        return None
+
+    # Read timing info
+    with database(db_path, readonly=True) as db:
+        timing_info = db.get_all_timing_info()
+
+    # Number of timing info
+    n_timing_info = len(timing_info)
+
+    # Check what snapshots have been used by the timing entries
+    all_mjds, used_by = [], {}
+    for info in timing_info:
+        # Get the mjd of this entry
+        this_mjd = None
+        if len(info["obs_mjds"]) > 0:
+            this_mjd = max(info["obs_mjds"])
+            all_mjds.append(this_mjd)
+
+        # Check if there's anything related to an update backup
+        update = info["notes"].get("update")
+        if isinstance(update, dict) and update.get("backup"):
+            used_by[os.path.basename(update["backup"])[:-len(".zip")]] = (update.get("kind"), this_mjd)
+
+    # Get latest mjd
+    latest_mjd = None
+    if len(all_mjds) > 0:
+        latest_mjd = max(all_mjds)
+
+    return {
+        "n_timing_info": n_timing_info,
+        "latest_mjd": latest_mjd,
+        "used_by": used_by
+    }
+
 class database:
     """
     Database structure:
