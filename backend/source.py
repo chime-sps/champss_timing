@@ -125,11 +125,12 @@ class TimingJump:
     error: float
 
 class TimingSourceSnapshots:
-    def __init__(self, psrdir, path_backup, files, cache_dir, logger):
+    def __init__(self, psrdir, paths, logger):
         self.psrdir = psrdir
-        self.path_backup = path_backup
-        self.files = files # files to be included in the snapshot
-        self.cache_dir = cache_dir # namely the "__champss_archive_cache__" directory
+        self.paths = paths
+        self.path_backup = paths.backup
+        self.files = [paths.db, paths.parfile, paths.template] # files to be included in the snapshot (the initial parfile is now recorded in the database as of pipeline v3)
+        self.cache_dir = paths.archive_cache # namely the "__champss_archive_cache__" directory
         self.logger = logger
 
     def get_zip_path(self, snapshot_name):
@@ -410,13 +411,7 @@ class TimingSource:
         )
 
         # Setup snapshots
-        self.backups = TimingSourceSnapshots(
-            psrdir=self.psrdir,
-            path_backup=self.paths.backup,
-            files=[self.paths.db, self.paths.parfile, self.paths.template], # the initial parfile is now recorded in the database as of pipeline v3
-            cache_dir=self.paths.archive_cache,
-            logger=self.logger
-        )
+        self.backups = TimingSourceSnapshots(psrdir=self.psrdir, paths=self.paths, logger=self.logger)
 
         # Refuse to load a timing source left in an inconsistent state by an unfinished operation (unless forced, e.g., to restore it)
         lock = self.get_lock()
