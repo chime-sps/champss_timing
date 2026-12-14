@@ -121,39 +121,6 @@ class _Filters():
             amp_filtered
         )
 
-# class Filters():
-#     def __init__(self, ars, outfiles=None, std_profile=None, n_pools=4, filters=[], logger=logger()):
-#         self.ars = ars
-#         self.outfiles = outfiles
-#         self.std_profile = std_profile
-#         self.filters = filters
-#         self.n_pools = n_pools
-#         self.logger = logger
-
-#         if self.outfiles is None:
-#             self.logger.info("No output file specified. Overwriting input files.")
-#             self.outfiles = ars
-
-#     def _filter(self, i):
-#         if len(self.filters) == 0:
-#             return
-        
-#         filters_hdl = _Filters(self.ars[i], self.logger.copy())
-#         for this_filter in self.filters:
-#             if this_filter == "champss":
-#                 if self.std_profile is None:
-#                     raise ValueError("Must specify a standard profile for CHAMPSS filter")
-#                 filters_hdl.champss_filter(self.std_profile)
-#             else:
-#                 raise ValueError("Unknown filter", self.filters)
-
-#         filters_hdl.save(self.outfiles[i])
-
-#     def filter(self):
-#         with Pool(self.n_pools) as p:
-#             p.map(self._filter, range(len(self.ars)))
-#         self.logger.debug(f"Filtering completed (n_files={len(self.ars)}, filters={self.filters})")
-
 class Filters():
     def __init__(self, ar, outfile=None, std_profile=None, n_pools=4, filters=[], logger=logger()):
         self.ar = ar

@@ -1,13 +1,11 @@
 import os
 import subprocess
-import glob
 import copy
 import signal
 import time
 
 from ..utils.utils import  utils
 from ..utils.tempfile import TempFile
-from ..io.archive import ArchiveReader
 
 class archive_shutils:
     def __init__(self, archive):
@@ -313,31 +311,6 @@ class archive_shutils:
             return self.copy_shutils(new_filename=outfile)
         else:
             raise ValueError("Unknown type for return format.")
-
-    # def __run(self, cmd, logfile=None):
-    #     '''
-    #     Run a command in the shell.
-
-    #     Parameters
-    #     ----------
-    #     cmd : list or str
-    #         The command to run. If shell features are needed (e.g., redirection), pass as a string.
-    #     logfile : str or None
-    #         Path to a logfile. If provided, stdout and stderr will be redirected there.
-    #     '''
-    #     try:
-    #         if logfile:
-    #             with open(logfile, 'w') as logf:
-    #                 subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT, check=True, shell=isinstance(cmd, str))
-    #         else:
-    #             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, shell=isinstance(cmd, str))
-    #             return result.stdout.decode('utf-8')  # Optional: return the output if no logfile is used
-    #     except subprocess.CalledProcessError as e:
-    #         if logfile:
-    #             print(f"Command failed. See {logfile} for details.")
-    #         else:
-    #             print(f"Command failed with error: {e.stderr.decode('utf-8')}")
-    #         raise
 
     def __run(self, cmd, logfile=None, timeout=300, retries=1, retry_delay=5):
         '''
