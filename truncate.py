@@ -5,7 +5,7 @@ import shutil
 import argparse
 import traceback
 from astropy.time import Time
-from backend.datastores.database import database
+from backend.datastores.database import database, get_timing_info_before_mjd
 from backend.pipecore.config import write_parfile
 from backend.utils.utils import utils
 from cli.source import TimingSources
@@ -111,6 +111,7 @@ for pulsar in pulsars:
 
             # Determine the MJD threshold for truncation based on the provided arguments
             this_truncate_mjd = None
+            this_truncate_timestamp = None # keep the timing info up to this timestamp (set by -n, or by the final safety check below for the MJD thresholds)
             if args.mjd:
                 if args.mjd <= min(mjds):
                     print(f"Provided MJD {args.mjd} is earlier than the earliest timing info MJD {min(mjds)}")
@@ -131,7 +132,10 @@ for pulsar in pulsars:
                     print(f" Skipping truncation for {pulsar}")
                     continue
 
-                this_truncate_mjd = mjds[args.n]
+                # The latest N entries by timestamp (a BACKFILL entry has the same MJD as the entry before it, so the MJD cannot tell them apart)
+                entry_keep = all_timing_info[-args.n - 1]
+                this_truncate_timestamp = entry_keep["timestamp"]
+                this_truncate_mjd = entry_keep["mjd"] # for the dealias history (removed by MJD as before)
             elif args.days:
                 mjd_today = Time(datetime.datetime.now()).mjd
                 this_truncate_mjd = mjd_today - args.days
@@ -141,15 +145,16 @@ for pulsar in pulsars:
                     print(f" Skipping truncation for {pulsar}")
                     continue
 
-            # Final safety check
-            if this_truncate_mjd is not None:
-                kept = [m for m in mjds if m <= this_truncate_mjd]
-                if not kept:
+            # Final safety check (MJD thresholds): keep the timing info up to the MJD threshold, i.e., remove the ones later than it
+            if this_truncate_mjd is not None and this_truncate_timestamp is None:
+                kept = get_timing_info_before_mjd(all_timing_info, this_truncate_mjd, inclusive=True)
+                if len(kept) == 0:
                     print(f"Truncation at MJD {this_truncate_mjd} would remove all timing info. Skipping {pulsar}")
                     continue
-                if len(kept) == len(mjds):
+                if len(kept) == len(all_timing_info):
                     print(f"No timing info later than MJD {this_truncate_mjd}. Skipping {pulsar}")
                     continue
+                this_truncate_timestamp = kept[-1]["timestamp"]
 
             print(f"Truncating timing info for {pulsar} with MJD threshold: {this_truncate_mjd}")
 
@@ -161,7 +166,7 @@ for pulsar in pulsars:
                 # Truncate timing info and dealias history based on the calculated MJD threshold
                 print("Truncating timing info and dealias history")
                 if this_truncate_mjd is not None:
-                    db.remove_timing_info(mjd_later_than=this_truncate_mjd, show_warning=False)
+                    db.remove_timing_info_after(timestamp=this_truncate_timestamp, show_warning=False)
                     db.remove_dealias_history(mjd_later_than=this_truncate_mjd, show_warning=False)
                 else:
                     db.truncate_timing_info(show_warning=False)

@@ -50,9 +50,20 @@ class TimingPipeline:
         source : TimingSource
             Timing source (pulsar directory, paths, data archives and jumps, see backend/source.py)
         timing_mode : str
-            Timing mode to be used (opd, mpd)
-            opd: One TOA a day
-            mpd: Multiple TOAs a day
+            Which archives of each observation MJD are preprocessed and timed (see select_archives). Each selected archive
+            gives one TOA; the archives that are not selected are ignored entirely.
+
+            Observations are grouped by MJD rounded to 0.1 day (TimingSource.add_obs), so an "MJD" here is one CHIME transit
+            (all backends observing the same transit share it). Within an MJD, the archives are listed in the order of the
+            backends in .champss_timing.config ("backends"), then in the master database order (tmg_master.get_timing_data).
+
+            "opd" ("One TOA Per Day", default and what the pipeline runs with): only the first archive listed for each MJD is used,
+                  i.e., the one from the first backend in the config that observed that transit. The other archives of the
+                  same MJD are not preprocessed or timed.
+            "mpd" ("Multiple TOAs Per Day"): all archives of each MJD are used (one TOA per archive, e.g., one per backend).
+
+            Switching an existing timing source from "opd" to "mpd" adds the other archives of the timed MJDs as backfill
+            timings (see get_next_mjds); switching back drops them from the next timing.
         n_pools : int
             Number of pools to be used for multiprocessing
         workspace_cleanup : bool
@@ -97,6 +108,8 @@ class TimingPipeline:
         self.timing_mode = timing_mode
         self.update_notes = update_notes
         self.update_remark = update_remark
+        self.added_mjds = [] # MJDs added by the current timing (see get_next_mjds)
+        self.is_backfill = False # whether the current timing is a backfill (i.e., does not move the latest MJD)
 
         # Objects
         self.db_hdl = self.source.database(logger=self.logger)
@@ -349,7 +362,10 @@ class TimingPipeline:
             self.logger.info(f"Starting timing with the first {n_initial_toas} observations. ")
             mjds = list(self.archives.keys())[0:n_initial_toas]
             archives = [self.archives[mjd] for mjd in mjds]
-            
+
+            # Set flags for backfill (i.e., initial timing should never be considered as backfill)
+            self.added_mjds, self.is_backfill = list(mjds), False
+
             # Start with a simple model
             fit_params = ["F0"]
             potential_fit_params = []
@@ -373,34 +389,32 @@ class TimingPipeline:
             self.logger.data("chi2", last_timing_info["chi2"])
             self.logger.data("chi2_reduced", last_timing_info["chi2_reduced"])
 
-            # Find the last mjd that was processed
-            last_mjd = max(last_timing_info["obs_mjds"]) 
+            # Find MJDs timed so far
+            timed_mjds = []
+            for mjd in last_timing_info["obs_mjds"]:
+                if mjd not in self.archives:
+                    self.logger.warning(f"MJD {mjd} was fitted in the last iteration but is no longer in the timing source. Skipping it.")
+                    continue # skipping mjds no longer in the timing source (e.g., ignored by the config or missing files)
+                timed_mjds.append(mjd)
+            
+            # Sanity check if there's any timed MJDs left for this new iteration
+            if len(timed_mjds) == 0:
+                self.logger.error(f"None of the MJDs in the last timing info is in the timing source. Restart timing from scratch (e.g., `python champss_timing truncate --psr {self.source.psr}`). ")
+                return {"status": "error"}
 
-            # Find the index of the next mjd to process (i.e., what to process in this iteration)
-            mjds = []
-            archives = []
-            for idx, mjd in enumerate(list(self.archives.keys())): 
-                if mjd >= last_mjd + self.timing_config["settings"]["fit_every_n_days"]:
-                    mjds = list(self.archives.keys())[0:idx+1]
-                    archives = [self.archives[i] for i in mjds]
-                    break
-
-            # Check if there's any new files to process
-            if mjds == [] or archives == []:
-                # Check if the count of processed MJDs matches the total number of archives
-                if len(last_timing_info["obs_mjds"]) != len(self.archives):
-                    # Get a list of missing mjds (i.e., MJDs that exist in the archives but have not been processed)
-                    missing_mjds = []
-                    for mjd in self.archives:
-                        if mjd not in last_timing_info["obs_mjds"]:
-                            missing_mjds.append(mjd)
-
-                    self.logger.warning(f"No additional file since the last timing. However, not all files are processed. ")
-                    self.logger.warning(f"This warning may be fixed by the next timing. ")
-                    self.logger.warning(f"If this warning presists, restart timing for this source from scratch may fix the issue. ")
-                    self.logger.warning(f"Missing MJDs: {missing_mjds}")
-
+            # Get new MJDs to add in this timing iteration, either *new* TOAs or backfilled ones
+            self.added_mjds = self.get_next_mjds(last_timing_info, timed_mjds)
+            if len(self.added_mjds) == 0:
                 return {"status": "no_files"}
+
+            # Check if this is a backfill timing
+            # (a backfill timing does not move the latest MJD forward)
+            self.is_backfill = max(self.added_mjds) <= max(timed_mjds)
+            self.logger.info(f"Adding MJD(s) {self.added_mjds}" + (" (backfill)" if self.is_backfill else ""))
+
+            # Time all MJDs timed so far plus the added ones
+            mjds = sorted(set(timed_mjds) | set(self.added_mjds)) # i.e., all MJDs that have been or will be timed in this iteration, sorted in ascending order
+            archives = [self.archives[mjd] for mjd in mjds]
 
             # Get the parameters to fit as well as what could be fitted based on the timing baseline
             fit_params, potential_fit_params = self.get_fit_parameters(last_timing_info, n_days_to_fit=max(mjds) - min(mjds))
@@ -428,7 +442,7 @@ class TimingPipeline:
                         template_md5=(template_md5, template_md5), # the template is not changed by a merge
                         details={
                             "source": self.source.paths.parfile,
-                            "from_mjd": max(mjds),
+                            "from_mjd": min(self.added_mjds),
                             "n_removed_timing_info": 0
                         }
                     )
@@ -699,8 +713,13 @@ class TimingPipeline:
             "bad_toa_residuals": {"val": bad_residuals_list, "err": bad_residuals_err_list},
             "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
             "remark": list(pint_f_remarks),
-            "written_parfile_md5": utils.get_md5sum(parfile_output) 
+            "written_parfile_md5": utils.get_md5sum(parfile_output),
+            "added_mjds": list(self.added_mjds) # MJDs added by this timing (see get_next_mjds)
         }
+
+        # Tag backfill timings
+        if self.is_backfill:
+            notes["remark"].append("BACKFILL")
 
         # Attach update notes to the first timing info after a timing source update (or a timing model merge)
         if self.update_notes is not None:
@@ -832,12 +851,12 @@ class TimingPipeline:
 
     def select_archives(self, archives):
         """
-        Select archives based on the timing mode.
-        
+        Select archives based on the timing mode (see timing_mode in __init__).
+
         Parameters
         ----------
         archives : list
-            List of archive information.
+            List of archive information of each MJD (i.e., values of self.archives).
 
         Returns
         -------
@@ -848,9 +867,8 @@ class TimingPipeline:
 
         ar_list = []
         if self.timing_mode == "opd":
-            for i, ar_info in enumerate(archives):
+            for ar_info in archives:
                 ar_list.append(ar_info[0])
-                self.logger.debug(f"OPD: MJD{ar_info[0]['mjd']} -> {ar_info[0]['label']} ({utils.get_archive_id(ar_info[0]['path'])})")
         elif self.timing_mode == "mpd":
             for ar_info in archives:
                 ar_list += ar_info
@@ -858,6 +876,79 @@ class TimingPipeline:
             raise ValueError("Invalid timing mode. ")
 
         return ar_list
+
+    def get_next_mjds(self, last_timing_info, timed_mjds):
+        """
+        Get the MJDs to add in the next timing.
+
+        Getting the next MJDs by finding the untimed TOAs that are closest to the center (i.e., mean) of the timed MJDs. This ensure that
+        our timing model is extended from the best-constrained regime. 
+
+        One MJD is added at a time. The pending MJD closest to the center can be:
+        a. the next MJD after the latest timed MJD
+        b. an MJD within the range of timed MJDs that has new TOAs
+        c. the closest MJD before the first timed MJD that has new TOAs
+
+        We define the TOAs that are selected in the categories b and c as "backfilled" TOAs. The category a is the "usual" case, where new
+        TOAs are added in order (when there is no backfilled TOA, the closest pending MJD to the center is always the next one after the
+        latest timed MJD).
+
+        Parameters
+        ----------
+        last_timing_info : dict
+            The last timing info (the latest timing).
+        timed_mjds : list
+            MJDs of the last timing info that are still in the timing source.
+
+        Returns
+        -------
+        mjds : list
+            MJDs to add (a single MJD, or empty if nothing is pending).
+        """
+
+        timed_files = set(last_timing_info["files"])
+
+        # Check if an MJD has a valid TOA that is not timed yet
+        def has_new_toa(mjd):
+            for ar_info in self.select_archives([self.archives[mjd]]):
+                archive_id = utils.get_archive_id(ar_info["path"])
+
+                # Check if the archive has already been timed
+                if archive_id in timed_files:
+                    continue
+
+                # Check if the archive has any TOAs in the database
+                # (no TOA probably means the file was failed during preprocessing)
+                if not self.db_hdl.check_toa_exists(archive_id):
+                    continue
+
+                # Check if the archive has any valid TOAs
+                if self.db_hdl.db_check_valid_toa(ar_info["path"]):
+                    return True
+                
+            return False
+
+        # Get "pending" MJDs (TOAs that hasn't been timed yet and can be added in this new iteration)
+        pending = []
+        for mjd in self.archives: # sorted by MJD
+            if has_new_toa(mjd):
+                pending.append(mjd)
+
+        if len(pending) == 0:
+            return []
+
+        # Compute center mjd
+        center = sum(timed_mjds) / len(timed_mjds)
+
+        # Find the pending MJD closest to the center
+        # (pending is sorted and only a strictly closer MJD replaces the current one, so ties go to the earlier MJD)
+        closest_mjd = pending[0]
+        for mjd in pending[1:]:
+            # Set the closest MJD if this one is closer to the center than the current closest
+            if abs(mjd - center) < abs(closest_mjd - center):
+                closest_mjd = mjd
+
+        return [closest_mjd]
 
     def get_fit_parameters(self, last_timing_info, n_days_to_fit):
         """

@@ -22,12 +22,19 @@ source_group = parser.add_mutually_exclusive_group(required=True)
 source_group.add_argument("--dealiased", action="store_true", default=False, help="Merge the dealiased solution (<psrdir>/dealiasing/dealiased.par). Timing is rerun from FINISH in the parfile (overrides --from-mjd; --from-mjd is used only if FINISH is not found).")
 source_group.add_argument("--parfile", type=str, default=None, help="Merge a given parfile. Timing is rerun from --from-mjd if given, otherwise only the latest timing is rerun.")
 parser.add_argument("--from-mjd", type=float, default=None, help="Rerun timing from this MJD (i.e., remove the timing info on or after this day).")
+parser.add_argument("--latest-only", action="store_true", default=False, help="Only remove and rerun the latest timing info (by timestamp, even if it is a backfill timing info). Overrides FINISH with --dealiased; cannot be used with --from-mjd.")
 parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use.")
 parser.add_argument("--skip-checkers", action="store_true", default=False, help="Skip running checkers after timing.")
 parser.add_argument("--skip-dealiasing", action="store_true", default=False, help="Skip running dealiasing pipeline after timing.")
 parser.add_argument("--force", action="store_true", help="Only replace the timing model (pulsar.par) without sanity checks, a backup or rerunning timing (equivalent to replacing pulsar.par by a new parfile manually).")
 parser.add_argument("--confirm", action="store_true", help="Confirm without asking.")
 args = parser.parse_args()
+
+# Sanity check the input
+if args.latest_only and args.from_mjd is not None:
+    parser.error("--latest-only cannot be used with --from-mjd")
+if args.latest_only and args.force:
+    parser.error("--latest-only cannot be used with --force (timing is not rerun)")
 
 # Check inputs before touching anything
 try:
@@ -55,6 +62,7 @@ try:
             parfile=parfile,
             from_mjd=args.from_mjd,
             use_finish=args.dealiased,
+            latest_only=args.latest_only,
             merge_source=merge_source,
             ncpus=args.ncpus,
             run_checkers=not args.skip_checkers,
@@ -95,7 +103,9 @@ print(f"Merging timing model into: {args.psr}")
 print(f"Timing model: {parfile}")
 if merger.from_mjd is None:
     print(f"Only the latest timing will be rerun (from MJD {merger.mjd_keep}).")
-elif merger.n_removed == 1 and merger.from_mjd > merger.retimed_mjds[-1]:
+    if args.latest_only:
+        print("", f"(^as requested)")
+elif merger.rerun_latest_only:
     print(f"No timing info on or after MJD {merger.from_mjd}. Only the latest timing will be rerun (from MJD {merger.mjd_keep}).")
 else:
     print(f"Timing will be rerun from MJD {merger.from_mjd} (timing info after MJD {merger.mjd_keep} will be removed).")

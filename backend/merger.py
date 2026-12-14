@@ -3,6 +3,7 @@ import shutil
 
 from backend.source import is_parfile_valid
 from backend.pipeline import TimingPipeline, generate_update_notes
+from backend.datastores.database import get_timing_info_before_mjd
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 
@@ -45,46 +46,46 @@ class TimingModelMerger:
         if not is_parfile_valid(self.parfile): # exists and has PSR name?
             raise ValueError(f"Invalid parfile '{self.parfile}'")
 
-        # Get the last MJD of each timing info
-        last_mjds = self.__get_timing_info_last_mjds()
-        if len(last_mjds) < 2:
-            raise ValueError(f"At least 2 timing info are required to merge a timing model ({len(last_mjds)} found). Otherwise timing will restart from the initial parfile. ")
+        # Get all timing info (ordered by timestamp, i.e., the last one is the latest timing)
+        timing_info = self.__get_all_timing_info()
+        if len(timing_info) < 2:
+            raise ValueError(f"At least 2 timing info are required to merge a timing model ({len(timing_info)} found). Otherwise timing will restart from the initial parfile. ")
 
-        # If no from_mjd is specified, use the latest timing info before the last one
+        # Find the timing info to keep (the timing info after it will be removed and rerun)
+        self.rerun_latest_only = False
         if from_mjd is None:
-            # Only the latest timing info before the last one
-            self.mjd_keep = last_mjds[-2]
+            # Only rerun the latest timing (by timestamp, even if it is a BACKFILL timing info)
+            kept = timing_info[:-1]
+            self.rerun_latest_only = True
         else:
+            # Keep the timing info before from_mjd (the ones on or after it are removed and rerun)
+            kept = get_timing_info_before_mjd(timing_info, round(self.from_mjd, 1), inclusive=False)
+
             # Sanity check if there are any timing info before the from_mjd (i.e., if there's anything after truncation)
-            kept = [mjd for mjd in last_mjds if mjd < round(self.from_mjd, 1)]
             if len(kept) == 0:
                 raise ValueError(f"All timing info are on or after MJD {self.from_mjd}. At least 1 timing info must be kept, otherwise timing will restart from the initial parfile. ")
 
             # Always ensure we rerun at least the latest timing so that the merge is recorded in the timing history
-            if len(kept) == len(last_mjds):
-                self.logger.warning(f"No timing info on or after MJD {self.from_mjd} (the latest one is at MJD {last_mjds[-1]}). Only the latest timing will be rerun. ")
-                kept = last_mjds[:-1]
+            if len(kept) == len(timing_info):
+                self.logger.warning(f"No timing info on or after MJD {self.from_mjd} (the latest one is at MJD {timing_info[-1]['mjd']}). Only the latest timing will be rerun. ")
+                kept = timing_info[:-1]
+                self.rerun_latest_only = True
 
-            self.mjd_keep = kept[-1]
+        self.mjd_keep = kept[-1]["mjd"]
+        self.timestamp_keep = kept[-1]["timestamp"]
 
-        # Information about what will be removed and retimed
-        self.n_removed = len([mjd for mjd in last_mjds if mjd > self.mjd_keep])
-        self.retimed_mjds = [mjd for mjd in self.__get_latest_obs_mjds() if mjd > self.mjd_keep]
+        # Information about what will be removed and retimed (MJDs in the latest timing info that are not in the kept one, including backfilled ones)
+        self.n_removed = len(timing_info) - len(kept)
+        self.retimed_mjds = sorted(set(timing_info[-1]["obs_mjds"]) - set(kept[-1]["obs_mjds"]))
 
-    def __get_timing_info_last_mjds(self):
-        """Get the last observation MJD of each timing info (sorted)."""
+    def __get_all_timing_info(self):
+        """Get all timing info (ordered by timestamp)."""
 
         if not os.path.exists(self.source.paths.db):
             return []
 
         with self.source.database(readonly=True, logger=self.logger.copy()) as db:
-            return sorted([max(info["obs_mjds"]) for info in db.get_all_timing_info()])
-
-    def __get_latest_obs_mjds(self):
-        """Get the observation MJDs in the latest timing info."""
-
-        with self.source.database(readonly=True, logger=self.logger.copy()) as db:
-            return sorted(db.get_last_timing_info()["obs_mjds"])
+            return db.get_all_timing_info()
 
     def merge(self):
         """
@@ -119,10 +120,10 @@ class TimingModelMerger:
             )
 
             # Remove the timing info that will be redone
-            self.logger.debug(f"Removing {self.n_removed} timing info after MJD {self.mjd_keep}")
+            self.logger.debug(f"Removing {self.n_removed} timing info after the one at MJD {self.mjd_keep} (timestamp {self.timestamp_keep})")
             with self.source.database(logger=self.logger.copy()) as db:
-                db.remove_timing_info(
-                    mjd_later_than=self.mjd_keep, 
+                db.remove_timing_info_after(
+                    timestamp=self.timestamp_keep,
                     show_warning=False
                 )
 

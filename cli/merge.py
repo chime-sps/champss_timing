@@ -40,7 +40,7 @@ class CLITimingModelForceMerger:
         self.logger.info(f"Timing model force merged from '{self.parfile}' into '{self.source.paths.parfile}'.")
 
 class CLITimingModelMerger(TimingModelMerger):
-    def __init__(self, source, parfile, from_mjd, use_finish, logger=logger(), **kwargs):
+    def __init__(self, source, parfile, from_mjd, use_finish, latest_only=False, logger=logger(), **kwargs):
         """
         A wrapper function to initialize timing model merger from CLI.
 
@@ -49,12 +49,19 @@ class CLITimingModelMerger(TimingModelMerger):
         - parfile: Timing model to merge.
         - from_mjd: Remove the timing info on or after this MJD (i.e., >= from_mjd).
         - use_finish: Use FINISH in the parfile as from_mjd if from_mjd is not given.
+        - latest_only: Only remove and rerun the latest timing info (i.e., from_mjd=None for the merger; FINISH is not used).
         - logger: Logger instance (default: logger()).
         - kwargs: Additional arguments for the TimingModelMerger.
         """
 
+        # Only rerun the latest timing info (the merger reruns only the latest one when from_mjd is None)
+        if latest_only:
+            if from_mjd is not None:
+                logger.warning("latest_only is specified. Ignoring from_mjd and only rerunning the latest timing info.")
+            from_mjd = None
+
         # Read mjd from the parfile if use_finish is specified
-        if use_finish:
+        elif use_finish:
             # Read FINISH line from the parfile
             if not os.path.isfile(parfile):
                 raise FileNotFoundError(f"Parfile '{parfile}' does not exist.")

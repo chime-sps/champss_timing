@@ -8,6 +8,81 @@ import copy
 from ..utils.utils import utils
 from ..utils.logger import logger
 
+def _timing_info_cut_index(timing_info, mjd, equal_goes_before):
+    """
+    Index of the first timing info (by timestamp) that is after the given MJD, i.e., whose latest MJD is > mjd
+    (equal_goes_before=True) or >= mjd (equal_goes_before=False). len(timing_info) if there is none.
+    Everything from this entry onwards (by timestamp) is "after" the MJD, everything before it is "before" the MJD.
+    """
+
+    for i, info in enumerate(timing_info):
+        if info["mjd"] is None: # no observation (should not happen), never a cut point
+            continue
+        if info["mjd"] > mjd or (not equal_goes_before and info["mjd"] == mjd):
+            return i
+
+    return len(timing_info)
+
+def get_timing_info_before_mjd(timing_info, mjd, inclusive=False):
+    """
+    Get the timing info before the given MJD following the steps:
+    1. Find the index of the first timing info whose latest MJD is after the given MJD (or on/after if inclusive=False).
+    2. Return all timing info before this index. The timing info is sorted by timestamp, so this effectively returns the timing 
+    history up to the first timing info after the given MJD.
+
+    How does this different from simply filtering timing info by MJD?
+
+    The timing info is not necessarily written in the order of increasing MJDs (as of pipeline v3). We could have backfilled timing 
+    info with earlier MJDs appearing after later ones. This behavior makes it necessary to split the timing info by timestamp rather 
+    than simply filtering by MJD.
+
+    Parameters
+    ----------
+    timing_info : list
+        All timing info ordered by timestamp (i.e., database.get_all_timing_info()).
+    mjd : float
+        The MJD to split at.
+    inclusive : bool
+        Whether the timing info whose latest MJD equals mjd are included (i.e., before the MJD).
+
+    Returns
+    -------
+    list
+        Timing info before the MJD (ordered by timestamp).
+    """
+
+    return timing_info[:_timing_info_cut_index(timing_info, mjd, equal_goes_before=inclusive)]
+
+def get_timing_info_after_mjd(timing_info, mjd, inclusive=True):
+    """
+    Get the timing info after the given MJD following the steps:
+    1. Find the index of the first timing info whose latest MJD is after the given MJD (or on/after if inclusive=True).
+    2. Return all timing info from this index onwards. The timing info is sorted by timestamp, so this effectively returns the timing 
+    history from the first timing info after the given MJD.
+
+    How does this different from simply filtering timing info by MJD?
+
+    The timing info is not necessarily written in the order of increasing MJDs (as of pipeline v3). We could have backfilled timing 
+    info with earlier MJDs appearing after later ones. This behavior makes it necessary to split the timing info by timestamp rather 
+    than simply filtering by MJD.
+
+    Parameters
+    ----------
+    timing_info : list
+        All timing info ordered by timestamp (i.e., database.get_all_timing_info()).
+    mjd : float
+        The MJD to split at.
+    inclusive : bool
+        Whether the timing info whose latest MJD equals mjd are included (i.e., after the MJD).
+
+    Returns
+    -------
+    list
+        Timing info after the MJD (ordered by timestamp).
+    """
+
+    return timing_info[_timing_info_cut_index(timing_info, mjd, equal_goes_before=not inclusive):]
+
 def format_notes(data, defaults):
     """
     Format the notes dictionary by merging it with the default values.
@@ -250,12 +325,27 @@ class database:
             self.logger.warning(f"!!!Removing timing_info entries with obs_mjd later than {mjd_later_than}")
             input("Press Enter to continue...")
 
-        timing_info = self.get_all_timing_info()
-        for this_info in timing_info:
-            if max(this_info["obs_mjds"]) > mjd_later_than:
-                self.logger.warning(f"Removing timing_info entry with timestamp={this_info['timestamp']}, mjd={max(this_info['obs_mjds'])}")
+        # Remove the timing info after the MJD (i.e., from the first one whose latest MJD is later than mjd_later_than, by timestamp)
+        for this_info in get_timing_info_after_mjd(self.get_all_timing_info(), mjd_later_than, inclusive=False):
+            self.logger.warning(f"Removing timing_info entry with timestamp={this_info['timestamp']}, mjd={this_info['mjd']}")
+            self.cur.execute("DELETE FROM timing_info WHERE timestamp = ?", (this_info["timestamp"],))
+
+        self.conn.commit()
+
+    def remove_timing_info_after(self, timestamp, show_warning=True):
+        """
+        Remove the timing info entries recorded after the given timestamp (i.e., keep the timing history up to the entry with this timestamp).
+        """
+
+        if show_warning:
+            self.logger.warning(f"!!!Removing timing_info entries recorded after timestamp {timestamp}")
+            input("Press Enter to continue...")
+
+        for this_info in self.get_all_timing_info():
+            if this_info["timestamp"] > timestamp:
+                self.logger.warning(f"Removing timing_info entry with timestamp={this_info['timestamp']}, mjd={this_info['mjd']}")
                 self.cur.execute("DELETE FROM timing_info WHERE timestamp = ?", (this_info["timestamp"],))
-        
+
         self.conn.commit()
 
     def remove_the_latest_timing_info(self, n=1, show_warning=True):
@@ -263,11 +353,12 @@ class database:
             self.logger.warning(f"!!!Removing the latest {n} timing_info entries")
             input("Press Enter to continue...")
 
-        mjds = sorted([max(info["obs_mjds"]) for info in self.get_all_timing_info()], reverse=True)
-        if len(mjds) > n:
-            self.logger.debug(f"Removing the latest timing info (MJD {mjds[0]}) so that it will be rerun", layer=1)
-            self.remove_timing_info(mjds[n], show_warning=False)
-        elif len(mjds) <= n:
+        # The latest n timing info entries by timestamp (a BACKFILL entry has the same MJD as the entry before it)
+        timing_info = self.get_all_timing_info()
+        if len(timing_info) > n:
+            self.logger.debug(f"Removing the latest {n} timing info (latest MJD {timing_info[-1]['mjd']}) so that it will be rerun", layer=1)
+            self.remove_timing_info_after(timing_info[-n - 1]["timestamp"], show_warning=False)
+        else:
             self.logger.debug("Removing all timing info so that timing will be rerun from scratch", layer=1)
             self.truncate_timing_info(show_warning=False)
 
@@ -385,14 +476,17 @@ class database:
                 "bad_toa_residuals": {"val": [], "err": []},
                 "bad_files": [],
                 "remark": [],
-                "written_parfile_md5": None # None = not recorded (earlier versions); the force merge check is skipped then
+                "written_parfile_md5": None, # None = not recorded (earlier versions); the force merge check is skipped then
+                "added_mjds": None # MJDs added by this timing (None = not recorded by earlier versions)
             }
         )
-        
+
+        obs_mjds = json.loads(timing_info[2])
         formatted_info = {
-            "timestamp": timing_info[0],
+            "timestamp": timing_info[0], # the latest timing is the one with the largest timestamp
+            "mjd": max(obs_mjds) if len(obs_mjds) > 0 else None, # latest MJD of this timing (never decreases with the timestamp; a BACKFILL timing keeps the one before)
             "files": json.loads(timing_info[1]),
-            "obs_mjds": json.loads(timing_info[2]),
+            "obs_mjds": obs_mjds,
             "unfreeze_params": json.loads(timing_info[3]),
             "residuals": json.loads(timing_info[4]),
             "chi2": timing_info[5],

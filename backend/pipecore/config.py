@@ -67,6 +67,12 @@ class config():
         }
     ]
 
+    # Settings that are no longer used: {(key, sub_key): (the value the pipeline now always behaves as, message)}
+    # ^ they are ignored when loading a config file (with a warning only if the file sets a different value)
+    retired = {
+        ("settings", "fit_every_n_days"): (1, "Timing always adds one observation MJD at a time (see TimingPipeline.get_next_mjds). ")
+    }
+
     @staticmethod
     def wipe_checklist_values(db_hdl):
         """
@@ -90,7 +96,6 @@ class config():
         self.logger = logger
         self.data = {
             "settings": {
-                "fit_every_n_days": 1, # number of toas fitting every iteration
                 "n_initial_toas": 2, # number of initial toas to start timing with
                 "reset_params": False, # whether to reset parameters before fitting
                 "fit_params": ["F0", "F1", "RAJ", "DECJ"], # list of parameters to fit
@@ -148,6 +153,13 @@ class config():
                 raise ValueError(f"Unknown key '{key}' in config file.")
 
             for sub_key in self.data_loaded[key]:
+                # Settings that are no longer used (ignored; warn only if set to something other than the fixed behavior)
+                if (key, sub_key) in self.retired:
+                    fixed_value, message = self.retired[(key, sub_key)]
+                    if self.data_loaded[key][sub_key] != fixed_value:
+                        self.logger.warning(f"'{key}.{sub_key}' in config file is no longer used and is ignored ({self.data_loaded[key][sub_key]} -> {fixed_value}). {message}")
+                    continue
+
                 if sub_key not in self.data[key]:
                     self.logger.warning(f"Unknown sub-key '{sub_key}' in config file.")
                     continue
