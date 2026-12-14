@@ -25,7 +25,7 @@ def _preprocessing__prepare_worker(payload):
             - i : int
                 Index of the archive (each archive is processed in its own workdir, {workspace}/{i}).
             - filename : str
-                Path to the archive (or the folded archive for filterbank files).
+                Path to the raw archive or filterbank file (filterbank files are folded into an archive first).
             - cached : str or None
                 Path to the processed archive in the archive cache. If not None, the processing is skipped and the TOAs are extracted from it.
             - par : str
@@ -36,6 +36,8 @@ def _preprocessing__prepare_worker(payload):
                 Path to the workspace directory.
             - filters : list
                 List of filters to apply.
+            - n_threads : int
+                Number of dspsr threads to fold a filterbank file.
             - logger : logger
                 Logger instance.
 
@@ -51,7 +53,7 @@ def _preprocessing__prepare_worker(payload):
         """
 
         # Unpack payload
-        i, filename, cached, par, std, workspace, filters, logger = payload
+        i, filename, cached, par, std, workspace, filters, n_threads, logger = payload
 
         # Setup paths
         # (a workdir per archive, so that archives with the same basename do not collide)
@@ -59,6 +61,11 @@ def _preprocessing__prepare_worker(payload):
         workdir = os.path.join(workspace, str(i))
         workfilename = os.path.join(workdir, basename)
         workzapfile = workfilename + ".zapfile"
+
+        # Check if the input file is in filterbank
+        is_filterbank = False
+        if filename.endswith(".fil"):
+            is_filterbank = True
 
         try:
             # Create workdir if it doesn't exist
@@ -70,14 +77,27 @@ def _preprocessing__prepare_worker(payload):
                 copyfile(cached, workfilename)
                 ashu = archive_shutils(workfilename)
             else:
-                # Copy file to workdir
-                copyfile(filename, workfilename)
+                if is_filterbank:
+                    # Fold the filterbank file into an archive
+                    dspsr_shutils(n_pools=n_threads).fil2ar(
+                        filename, 
+                        workfilename, 
+                        par
+                    )
+
+                    # Rename the output to the workfilename
+                    # (dspsr adds a .ar extension, we rename it back to the workfilename)
+                    os.rename(workfilename + ".ar", workfilename)
+                else:
+                    # Copy file to workdir
+                    copyfile(filename, workfilename)
 
                 # Initialize archive_shutils
                 ashu = archive_shutils(workfilename)
 
                 # Install initial timing model and dedisperse
-                ashu.install_parfile(par, update_dm=True)
+                if not is_filterbank: # (filterbank data already folded with the input parfile)
+                    ashu.install_parfile(par, update_dm=True)
 
                 # Scrunch polarisation to save RAM
                 ashu.scrunch(pol=True)
@@ -113,7 +133,7 @@ def _preprocessing__prepare_worker(payload):
         except Exception as e:
             # Report the traceback and the logs left by the failed command (the workspace may be removed afterwards)
             details = traceback.format_exc()
-            for log in glob.glob(f"{workdir}/*.log"):
+            for log in glob.glob(f"{workdir}/*.log") + glob.glob(f"{workdir}/*.err"): # e.g., dspsr writes its errors to *.fil2ar.err
                 details += f"\n{log}:\n" + open(log).read()[-2000:]
             logger.error(f"Error processing archive {filename}: {e}")
             logger.error(details, layer=1)
@@ -139,8 +159,6 @@ class preprocessing():
         self.logger = logger # logging function
         self.utils = utils # ultilities
         self.exec_handler = exec # exec handler
-        # self.psrchive = psrchive_handler(self) # psrchive handler
-        self.dspsr_shutils = dspsr_shutils(n_pools=self.n_pools) # dspsr utils
 
         # Set flags
         self.initialized = False
@@ -196,28 +214,6 @@ class preprocessing():
         ]
         self.logger.debug(f"{sum(c is not None for c in cached)} of {len(filenames)} archives found in the archive cache. ")
 
-        # Find filterbank files among the archives
-        fil_in, fil_out = [], []
-        for i, f in enumerate(filenames):
-            if f.endswith(".fil"):
-                # Generate output path for the folded archive
-                # (a directory per archive, so that archives with the same basename do not collide)
-                fout = f"{self.workspace}/__fil2ar/{i}/{os.path.basename(f)}"
-
-                # Rewrite path to filterbanks to path to the folded archives in the workdir
-                filenames[i] = f"{fout}.ar" # <- dspsr add ".ar" to the output archive
-
-                # Fold only if not cached
-                if cached[i] is None:
-                    os.makedirs(os.path.dirname(fout), exist_ok=True)
-                    fil_in.append(f)
-                    fil_out.append(fout)
-
-        # Fold filterbank to archives if any
-        if len(fil_in) > 0:
-            self.logger.debug(f"Folding {len(fil_in)} filterbank files -> .ar... ")
-            self.dspsr_shutils.fil2ar_many(fil_in, fil_out, self.par_workspace)
-
         return filenames, rcvrs, cached
 
     def run(self):
@@ -229,21 +225,38 @@ class preprocessing():
             self.logger.warning("No files to process.")
             return []
 
+        # Split CPUs between parallel workers and dspsr threads (as in dspsr_shutils.fil2ar_many):
+        # with fewer archives to process than CPUs, the leftover CPUs fold filterbanks as dspsr threads
+        # (the account for edge cases such as one filterband file from daily observation being processed alone given 8 cores)
+        # TODO: this undersplits for batches mixing filterbanks and archives, e.g. 2 .fil + 14 .ar on 6 CPUs gives each fold
+        #       1 thread, and once the (single-threaded) archives finish, the folds carry on alone with the other CPUs idle.
+        #       Counting only the filterbanks to fold (c is None and f.endswith(".fil")) would give each fold 3 threads and finish
+        #       sooner, but uses more threads than CPUs while archives are processed alongside (up to 2 x 3 + 4 = 10 on 6 CPUs) and
+        #       raises peak memory (dspsr's memory grows with its threads); check the memory requested for the job before switching.
+        n_uncached = sum(c is None for c in cached)
+        n_threads = max(1, self.n_pools // max(1, min(n_uncached, self.n_pools)))
+
         # Run processing to extract TOAs
-        self.logger.debug(f"Extracting TOAs from {len(filenames)} files... ")
+        self.logger.debug(f"Extracting TOAs from {len(filenames)} files ({n_uncached} to process, {n_threads} dspsr thread(s) per filterbank)... ")
         with multiprocessing.Pool(self.n_pools) as pool:
             res = list(
                 tqdm.tqdm(
                     pool.imap(
                         _preprocessing__prepare_worker,
                         [
-                            (i, filename, cached[i], self.par_workspace, self.std, self.workspace, self.filters, self.logger)
+                            (i, filename, cached[i], self.par_workspace, self.std, self.workspace, self.filters, n_threads, self.logger)
                             for i, filename in enumerate(filenames)
                         ]
                     ),
                     total=len(filenames)
                 )
             )
+
+            # CLose and join to let workers exit normally instead of being terminated by SIGTERM
+            # PSRCHIVE's unload handler is not safe to run on SIGTERM, so we avoid terminating the workers abruptly
+            # (it can leave a worker hung indefinitely)
+            pool.close()
+            pool.join()
 
         # Unpack results (None for failed archives)
         timfiles = [t for _, t in res]

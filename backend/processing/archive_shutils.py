@@ -6,6 +6,7 @@ import signal
 import time
 
 from ..utils.utils import  utils
+from ..utils.tempfile import TempFile
 from ..io.archive import ArchiveReader
 
 class archive_shutils:
@@ -148,32 +149,33 @@ class archive_shutils:
         if not os.path.exists(parfile):
             raise FileNotFoundError(f"Parfile {parfile} does not exist.")
 
-        # remove TZRSITE to fix a problem with psrchive for CHIME observations
-        open(parfile + "." + tmp_id, "w").write(
-            open(parfile).read().replace("TZRSITE", "# TZRSITE")
-        )
+        with TempFile(tempdir=os.path.dirname(os.path.abspath(parfile))) as parfile_tmp:
+            # remove TZRSITE to fix a problem with psrchive for CHIME observations
+            open(parfile_tmp, "w").write(
+                open(parfile).read().replace("TZRSITE", "# TZRSITE")
+            )
 
-        # Set up the command to install the parfile
-        cmd = ['pam', '-E', parfile + "." + tmp_id, "-e", tmp_id, self.archive]
-        if update_dm:
-            cmd.insert(1, "--update_dm")
+            # Set up the command to install the parfile
+            cmd = ['pam', '-E', parfile_tmp, "-e", tmp_id, self.archive]
+            if update_dm:
+                cmd.insert(1, "--update_dm")
 
-        # Execute the command
-        self.__run(cmd, logfile=logfile)
+            # Execute the command
+            self.__run(cmd, logfile=logfile)
 
-        # Finish the processing
-        outfile = self.__move_tempfile_to_outfile(
-            infile=self.archive, 
-            tempfile=self.__rename_with_extension(self.archive, tmp_id, keep_existing=False), 
-            logfile=logfile, 
-            ext=ext, 
-            action="install parfile"
-        )
+            # Finish the processing
+            outfile = self.__move_tempfile_to_outfile(
+                infile=self.archive, 
+                tempfile=self.__rename_with_extension(self.archive, tmp_id, keep_existing=False), 
+                logfile=logfile, 
+                ext=ext, 
+                action="install parfile"
+            )
 
-        # Apply the jump if needed
-        if jump != 0.0:
-            # Apply the jump
-            outfile = self.copy_shutils(new_filename=outfile).apply_jump(parfile, jump)
+            # Apply the jump if needed
+            if jump != 0.0:
+                # Apply the jump
+                outfile = self.copy_shutils(new_filename=outfile).apply_jump(parfile, jump)
 
         return self.__format_return(outfile, return_format)
 
