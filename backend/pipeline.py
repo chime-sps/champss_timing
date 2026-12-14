@@ -294,32 +294,35 @@ class TimingPipeline:
             std = self.source.paths.template,
             par_initial = self.export_initial_parfile(),
             archive_cache = self.archive_cache,
-            dedisperse = True,
             n_pools = self.n_pools,
             filters = self.timing_config["settings"]["use_filters"],
             workspace_cleanup = self.workspace_cleanup,
             logger = self.logger.copy(),
             workspace_root = self.workspace_root
         ) as prep:
-            prep_res = prep.run()
+            timfiles = prep.run()
 
             # Save TOAs to timing database
-            self.logger.debug(f"Saving TOAs -> database")
-            for this_res in prep_res["done"]:
-                if(self.commit_toas(this_res["tim"], ar_list_untimed, commit=False) == 0):
-                    self.logger.warning(f"No TOA created from {this_res['ar']['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
-                    self.commit_toas_placeholder(this_res["ar"]["path"], commit=False)
+            self.logger.debug(f"Committing TOAs -> database")
+            for i, timfile in enumerate(timfiles):
+                # If the processing went through
+                if timfile is not None:
+                    if(self.commit_toas(timfile, ar_list_untimed, commit=False) == 0):
+                        # There's no TOAs was committed, but the processing went through without error
+                        # It's probably the file was corrupted or contained no valid TOAs.
+                        # We create a placeholder TOA entry to avoid the pipeline to retry the processing in the next iteration. 
+                        self.logger.warning(f"No TOA created from {ar_list_untimed[i]['path']}. Placeholder with INVALID_TOA remark has created. ", layer=1)
+                        self.commit_toas_placeholder(ar_list_untimed[i]["path"], commit=False)
+                else:
+                    # If no TOAs was created, the processing is likely failed in on the midway. 
+                    # We just retry it in the next run.
+                    self.logger.warning(f"Preprocessing failed for {ar_list_untimed[i]['path']}. It will be retried in the next run. ")
 
-            # Commit
+            # Commit added TOAs
             self.db_hdl.commit()
 
-        # Log failed archives (no placeholder so that they will be retried in the next run)
-        if len(prep_res["failed"]) > 0:
-            failed_txt = "\n".join([f"{this_res['ar']['path']}: {this_res['reason']}" for this_res in prep_res["failed"]])
-            self.logger.warning(f"Preprocessing failed for {len(prep_res['failed'])} archives. They will be retried in the next run. ")
-            self.logger.warning(failed_txt, layer=1)
-
-        self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives. ")
+        n_failed = sum(timfile is None for timfile in timfiles)
+        self.logger.success(f"Preprocessed {len(ar_list_untimed)} archives ({len(ar_list_untimed) - n_failed} succeeded, {n_failed} failed). ")
     
     def timing(self):
         """Main loop for timing analysis."""
@@ -724,7 +727,7 @@ class TimingPipeline:
         Parameters
         ----------
         timfile : str
-            Path to the .tim file.
+            Content of the .tim file as a string.
         ar_list : list
             List of archive information.
         commit : bool, optional
@@ -737,7 +740,6 @@ class TimingPipeline:
         """
 
         n_inserted = 0
-        timfile = open(timfile, "r").read()
 
         # Parse all TOAs first, so that nothing is written to the database if the .tim file is unexpected
         toas = []

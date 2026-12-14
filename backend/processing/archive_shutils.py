@@ -6,6 +6,7 @@ import signal
 import time
 
 from ..utils.utils import  utils
+from ..io.archive import ArchiveReader
 
 class archive_shutils:
     def __init__(self, archive):
@@ -71,14 +72,14 @@ class archive_shutils:
             tempfile=self.__rename_with_extension(self.archive, tmp_id, keep_existing=False), 
             logfile=logfile, 
             ext=ext, 
-            action="install parfile"
+            action="scrunch"
         )
 
         return self.__format_return(outfile, return_format)
 
         
 
-    def clfd(self, ext=None, return_format="filename"):
+    def clfd(self, zapfile=None, ext=None, return_format="filename"):
         '''
         RFI cleanning by clfd package. 
 
@@ -98,6 +99,9 @@ class archive_shutils:
 
         # Setup the command
         cmd = ['clfd', "--no-report" , "-e", tmp_id, "-p", "1", self.archive]
+        if zapfile is not None:
+            cmd.insert(1, "-z")
+            cmd.insert(2, zapfile)
 
         # Execute the command
         self.__run(cmd, logfile=logfile)
@@ -230,6 +234,52 @@ class archive_shutils:
         )
 
         return self.__format_return(outfile, return_format)
+
+    def extract_toas(self, std, outfile=False, algorithm="FDM", tim_format="tempo2"):
+        """
+        Extract TOAs from the archive using the specified standard and algorithm.
+
+        Parameters
+        ----------
+        std : str
+            Path to the standard profile to be used.
+        outfile : str or bool, optional
+            If specified, the extracted TOAs will be written to this file. If False, the TOAs are returned as a string.
+        algorithm : str, optional
+            Algorithm to use for TOA extraction. Default is "FDM".
+        tim_format : str, optional
+            Format of the output tim file. Default is "tempo2".
+
+        Returns
+        -------
+        str
+            The extracted TOAs as a string.
+        """
+
+        # Set up the command to install the parfile
+        cmd = ['pat', '-A', algorithm, '-f', tim_format, '-s', std, self.archive]
+
+        # Execute the command
+        # (here we do not use self.__run since we want to capture the output directly)
+        result = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        # Raise if pat failed (e.g., missing archive or standard profile)
+        # ^ note that pat exits with 0 for an archive it fails to load, and outputs no TOAs
+        if result.returncode != 0:
+            raise RuntimeError(f"pat failed with exit code {result.returncode}: {result.stderr.strip()}")
+
+        # Get timfile
+        timfile = result.stdout
+        if outfile:
+            with open(outfile, "w") as f:
+                f.write(timfile)
+
+        return timfile
     
     def copy_shutils(self, new_filename=None):
         '''
