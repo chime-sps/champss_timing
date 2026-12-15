@@ -373,8 +373,18 @@ class database:
         if commit:
             self.conn.commit()
 
-    def get_all_toas(self):
-        self.cur.execute("SELECT * FROM toas ORDER BY timestamp")
+    def get_all_toas(self, mjd_sort=True):
+        """
+        Get all TOAs, ordered by TOA MJD (default) or by insertion time if mjd_sort=False.
+
+        Parameters:
+        - mjd_sort: Default by True to sort TOAs by MJD (ties by insertion time). If False, sort by insertion time (i.e., timestamp).
+        """
+
+        if mjd_sort:
+            self.cur.execute("SELECT * FROM toas ORDER BY toa, timestamp")
+        else:
+            self.cur.execute("SELECT * FROM toas ORDER BY timestamp")
         toas_raw = self.cur.fetchall()
 
         toas = []
@@ -382,10 +392,11 @@ class database:
             toas.append(self.format_toa(toa))
 
         return toas
-    
-    def get_last_toa(self):
-        self.cur.execute("SELECT * FROM toas ORDER BY timestamp DESC LIMIT 1")
-        return self.format_toa(self.cur.fetchone())
+
+    # Not sure if we need a separate method to get the last TOA. The method if ambiguous since the last TOA by insertion time may not correspond to the latest observation by MJD.
+    # def get_last_toa(self):
+    #     self.cur.execute("SELECT * FROM toas ORDER BY timestamp DESC LIMIT 1")
+    #     return self.format_toa(self.cur.fetchone())
     
     def get_toa_by_filename(self, filename):
         self.cur.execute("SELECT * FROM toas WHERE filename = ?", (filename,))
@@ -395,8 +406,11 @@ class database:
         self.cur.execute("SELECT EXISTS(SELECT 1 FROM toas WHERE filename = ?)", (filename,))
         return self.cur.fetchone()[0]
     
-    def get_toa_by_mjd(self, mjd_start, mjd_end):
-        self.cur.execute("SELECT * FROM toas WHERE toa > ? AND toa < ? ORDER BY timestamp", (mjd_start, mjd_end))
+    def get_toa_by_mjd(self, mjd_start, mjd_end, mjd_sort=True):
+        if mjd_sort:
+            self.cur.execute("SELECT * FROM toas WHERE toa > ? AND toa < ? ORDER BY toa", (mjd_start, mjd_end))
+        else:
+            self.cur.execute("SELECT * FROM toas WHERE toa > ? AND toa < ? ORDER BY timestamp", (mjd_start, mjd_end))
         toas_raw = self.cur.fetchall()
 
         toas = []

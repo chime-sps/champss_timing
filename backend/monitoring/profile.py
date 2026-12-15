@@ -31,8 +31,8 @@ class Main:
         # Get basic checker results
         self.basic_checker_results = basic_checker_results
 
-        # Get the rcvr of the latest TOA
-        toas = db_hdl.get_all_toas()
+        # Get the rcvr of the latest observation (TOAs sorted by MJD; by insertion time, the last one can be a late-arriving observation)
+        toas = db_hdl.get_all_toas(mjd_sort=True)
         latest_rcvr = toas[-1]["notes"]["rcvr"] if toas else None
 
         # Get profiles

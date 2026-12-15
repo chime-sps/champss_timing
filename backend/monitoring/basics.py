@@ -168,7 +168,9 @@ class Main:
         self.basic_checker_results = basic_checker_results
 
         # Get timing info
-        self.timing_info = self.db_hdl.get_all_timing_info()
+        # We query without backfill timing info so that the checker always sees one timing per new observation. 
+        # The pipeline assume backfill is an edge case so we exclude it here to focus on the main sequence of observations.
+        self.timing_info = self.db_hdl.get_all_timing_info(include_backfill=False)
 
         # Get period
         self.period = 0
