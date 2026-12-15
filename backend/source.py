@@ -485,11 +485,12 @@ class TimingSource:
 
         # Round the MJD to one decimal place as the index 
         # This is okay since the observations from different digital instruments at CHIME on the 
-        # same day will have the same rounded MJD (i.e., they won't be separated by 1/10 day = 2.4 hours).
-        # NOTE: DO NOT CHANGE THIS ROUNDING FOR AN EXISTING TIMING SOURCE without rerunning its timing (e.g., `update`, or truncate and start over).
+        # same day will have the same rounded MJD (i.e., they are unlikely to be separated by 1/10 day = 2.4 hours).
+        # (With some test, this will split 4% of multi-backend transits into two transits... a potential solution see above)
+        # NOTE: DO NOT CHANGE THIS ROUNDING FOR AN EXISTING TIMING SOURCE without rerunning its timing (i.e., truncate and start over).
         #       In the main pipeline, timing data are indiced by these rounded MJDs.It matches the data with these rounded MJDs to determine 
-        #       which observations belong to which timing (see timed_mjds in pipeline.timing). A safer way would be to record the rounding in 
-        #       the database (a feature in the future?)
+        #       which observations belong to which timing (see timed_mjds in pipeline.timing). A safer way would be to group them by transit 
+        #       number and by gaps. 
         if round(mjd, 1) not in self.data:
             self.data[round(mjd, 1)] = []
 
