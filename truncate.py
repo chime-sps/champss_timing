@@ -189,6 +189,20 @@ for pulsar in pulsars:
                     print(f"Restoring parfile for {pulsar} at {parfile_path} from MJD {max(last['obs_mjds'])}")
                     write_parfile(parfile_to_restore, parfile_path) # keep line endings so that the md5 matches the one recorded
 
+                    # Warn if the latest timing is now a BACKFILL timing (the pipeline only ends a run with a regular timing)
+                    # ^ the next pipeline run fixes it on its own, since the removed regular timing has a TOA after the latest remaining MJD
+                    if "BACKFILL" in last["notes"]["remark"]:
+                        n_trailing_backfill = 0
+                        for info in reversed(db.get_all_timing_info()):
+                            if "BACKFILL" not in info["notes"]["remark"]:
+                                break
+                            n_trailing_backfill += 1
+                        utils.print_warning(
+                            f"WARNING: The latest timing info is now a BACKFILL timing (the last {n_trailing_backfill} timing info are BACKFILL). "
+                            f"The next pipeline run will re-add the removed observations and end with a regular timing. "
+                            f"To end at the last regular timing instead, truncate {n_trailing_backfill} more (`-n {n_trailing_backfill}`). "
+                        )
+
                     # # The pipeline compares pulsar.par with the md5 of the parfile written by the last timing to detect a force merge
                     # # ^ timing info recorded before fitted_parfile was the exact written text would not match
                     # written_md5 = last["notes"].get("written_parfile_md5")

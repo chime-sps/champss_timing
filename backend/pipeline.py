@@ -63,7 +63,8 @@ class TimingPipeline:
             "mpd" ("Multiple TOAs Per Day"): all archives of each MJD are used (one TOA per archive, e.g., one per backend).
 
             Switching an existing timing source from "opd" to "mpd" adds the other archives of the timed MJDs as backfill
-            timings (see get_next_mjds); switching back drops them from the next timing.
+            timings (see get_next_mjds). They are deferred to the next new observation, and that run adds all of them (one MJD per
+            timing) before the new observation. Switching back drops them from the next timing.
         n_pools : int
             Number of pools to be used for multiprocessing
         workspace_cleanup : bool
@@ -881,17 +882,29 @@ class TimingPipeline:
         """
         Get the MJDs to add in the next timing.
 
-        Getting the next MJDs by finding the untimed TOAs that are closest to the center (i.e., mean) of the timed MJDs. This ensure that
-        our timing model is extended from the best-constrained regime. 
+        One MJD is added at a time. A "pending" MJD (i.e., an MJD with a valid TOA that is not timed yet) is either:
+        a. a new observation: after the latest timed MJD (the "usual" case, where new TOAs are added in order)
+        b. a "backfilled" observation: not after the latest timed MJD, i.e., within the range of the timed MJDs or before the first
+           one (e.g., data that arrived late, or an archive that failed before and was fixed)
 
-        One MJD is added at a time. The pending MJD closest to the center can be:
-        a. the next MJD after the latest timed MJD
-        b. an MJD within the range of timed MJDs that has new TOAs
-        c. the closest MJD before the first timed MJD that has new TOAs
+        The order is:
+        1. If a new observation is pending, the backfilled MJDs are added first, the one closest to the center (i.e., mean) of the
+           timed MJDs first, so that the timing model is extended from the best-constrained regime.
+        2. Then the new observations, in order from earliest to latest.
 
-        We define the TOAs that are selected in the categories b and c as "backfilled" TOAs. The category a is the "usual" case, where new
-        TOAs are added in order (when there is no backfilled TOA, the closest pending MJD to the center is always the next one after the
-        latest timed MJD).
+        The way the order is designed ensures:
+        1. Backfilled MJDs are added in a way that minimally disrupts the existing timing model.
+        2. New observations are always added last, so the pipeline run that adds a new observation always ends with a regular (non-BACKFILL) 
+           timing that includes all TOAs, so that the rest of the pipeline can be built based on a simple assumption of the latest timing being regular.
+        3. Truncate, update and merge only remove the latest timings, and the removed regular timing (if any) always has a TOA after the
+           latest remaining MJD, so the rerun adds the backfilled MJDs and then re-adds it.
+
+        If only backfilled MJDs are pending, nothing is added. They will be deferred to the next run with a new observation.
+
+        The idea here is: 
+        1. Always considering backfill as an edge case that the pipeline fixes missing data on its own. 
+        2. We should try to keep these backfill timing as transparent and minimally disruptive as possible to other modules.
+        
 
         Parameters
         ----------
@@ -929,26 +942,46 @@ class TimingPipeline:
             return False
 
         # Get "pending" MJDs (TOAs that hasn't been timed yet and can be added in this new iteration)
-        pending = []
+        pending_backfill = []
+        pending_new = []
+        latest_mjd = max(timed_mjds)
         for mjd in self.archives: # sorted by MJD
             if has_new_toa(mjd):
-                pending.append(mjd)
+                # pending.append(mjd)
+                if mjd <= latest_mjd:
+                    pending_backfill.append(mjd)
+                else:
+                    pending_new.append(mjd)
 
-        if len(pending) == 0:
+        if len(pending_backfill) == 0 and len(pending_new) == 0:
             return []
 
-        # Compute center mjd
-        center = sum(timed_mjds) / len(timed_mjds)
+        # If only backfilled TOAs are pending, defer them to the next new observation
+        if len(pending_new) == 0:
+            self.logger.info(
+                f"{len(pending_backfill)} late observation(s) pending (MJD {pending_backfill}). "
+                f"They will be timed with the next new observation (after MJD {latest_mjd}). "
+                f"To time them now, run `python champss_timing truncate --psr {self.source.psr} -n 1` "
+                f"(i.e., removes the latest timing at MJD {last_timing_info['mjd']}) and rerun the pipeline. "
+            )
+            return []
 
-        # Find the pending MJD closest to the center
-        # (pending is sorted and only a strictly closer MJD replaces the current one, so ties go to the earlier MJD)
-        closest_mjd = pending[0]
-        for mjd in pending[1:]:
-            # Set the closest MJD if this one is closer to the center than the current closest
-            if abs(mjd - center) < abs(closest_mjd - center):
-                closest_mjd = mjd
+        # If a late observation is pending, add them before the next new observation
+        if len(pending_backfill) > 0:
+            # Compute center mjd
+            center = sum(timed_mjds) / len(timed_mjds)
 
-        return [closest_mjd]
+            # Find the backfilled MJD closest to the center
+            closest_mjd = pending_backfill[0] # pending_backfill is sorted and only a strictly closer MJD replaces the current one, so ties go to the earlier MJD
+            for mjd in pending_backfill[1:]:
+                # Set the closest MJD if this one is closer to the center than the current closest
+                if abs(mjd - center) < abs(closest_mjd - center):
+                    closest_mjd = mjd
+
+            return [closest_mjd]
+
+        # Finally, add the next new observation
+        return [pending_new[0]] # i.e., the earliest one after the latest timed MJD
 
     def get_fit_parameters(self, last_timing_info, n_days_to_fit):
         """

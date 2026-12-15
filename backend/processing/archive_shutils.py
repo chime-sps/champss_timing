@@ -410,7 +410,7 @@ class archive_shutils:
         if ext == None:
             outfile = infile
         else:
-            outfile = self.__rename_with_extension(in_file, ext)
+            outfile = self.__rename_with_extension(infile, ext)
 
         # Rename
         os.rename(tempfile, outfile)
@@ -421,8 +421,8 @@ class archive_shutils:
 
         return outfile
 
-    def __get_tmp_id_and_logfile(self, in_file, action="unknown"):
+    def __get_tmp_id_and_logfile(self, infile, action="unknown"):
         tmp_id = "tmp_" + utils.get_rand_string()
-        logfile = in_file + "__" + tmp_id + "." + action + ".log"
+        logfile = infile + "__" + tmp_id + "." + action + ".log"
 
         return tmp_id, logfile
