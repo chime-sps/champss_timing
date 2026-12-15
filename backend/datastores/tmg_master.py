@@ -482,7 +482,7 @@ class tmg_master:
 
     def get_timing_data(self, psr, backends=[], labels={}, mjd_range=None):
         def get_mjd_idx(d):
-            return round(d["mjd"], 1)
+            return round(d["mjd"], 1) # same rounding as in source.py (see the note there before changing it)
 
         # Get all data if no mjd_range is provided
         if mjd_range is None:

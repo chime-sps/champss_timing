@@ -62,9 +62,9 @@ class TimingPipeline:
                   same MJD are not preprocessed or timed.
             "mpd" ("Multiple TOAs Per Day"): all archives of each MJD are used (one TOA per archive, e.g., one per backend).
 
-            Switching an existing timing source from "opd" to "mpd" adds the other archives of the timed MJDs as backfill
-            timings (see get_next_mjds). They are deferred to the next new observation, and that run adds all of them (one MJD per
-            timing) before the new observation. Switching back drops them from the next timing.
+            Switching an existing timing source from "opd" to "mpd" adds the other archives of the timed MJDs as "swaps"
+            (see get_next_mjds): the next timing (i.e., of the next new observation) uses them, without adding timing info of
+            their own. Switching back drops them from the next timing.
         n_pools : int
             Number of pools to be used for multiprocessing
         workspace_cleanup : bool
@@ -111,6 +111,7 @@ class TimingPipeline:
         self.update_remark = update_remark
         self.added_mjds = [] # MJDs added by the current timing (see get_next_mjds)
         self.is_backfill = False # whether the current timing is a backfill (i.e., does not move the latest MJD)
+        self.swapped_mjds = [] # timed MJDs whose selected archive changed, picked up by the current timing (see get_next_mjds)
 
         # Objects
         self.db_hdl = self.source.database(logger=self.logger)
@@ -715,7 +716,8 @@ class TimingPipeline:
             "bad_files": [utils.get_archive_id(ar_info["path"]) for ar_info in ar_list_filtered["bad"]],
             "remark": list(pint_f_remarks),
             "written_parfile_md5": utils.get_md5sum(parfile_output),
-            "added_mjds": list(self.added_mjds) # MJDs added by this timing (see get_next_mjds)
+            "added_mjds": list(self.added_mjds), # MJDs added by this timing (see get_next_mjds)
+            "swapped_mjds": list(self.swapped_mjds) # timed MJDs whose newer archive is used from this timing on (see get_next_mjds)
         }
 
         # Tag backfill timings
@@ -868,6 +870,11 @@ class TimingPipeline:
 
         ar_list = []
         if self.timing_mode == "opd":
+            # In "One-Per-Day" ("OPD") mode, we select only the first archive of each MJD by assuming that the backends
+            # are listed in order of priority, so the first one is the one we want to use.
+            # TODO: This introduces a potential problem that, if the higher priority data was corrupted, the pipeline will
+            #       still keep retrying on the same file without falling back to lower priority ones. A fallback mechanism 
+            #       might be needed to handle such cases.
             for ar_info in archives:
                 ar_list.append(ar_info[0])
         elif self.timing_mode == "mpd":
@@ -886,6 +893,11 @@ class TimingPipeline:
         a. a new observation: after the latest timed MJD (the "usual" case, where new TOAs are added in order)
         b. a "backfilled" observation: not after the latest timed MJD, i.e., within the range of the timed MJDs or before the first
            one (e.g., data that arrived late, or an archive that failed before and was fixed)
+
+        If we have an MJD that has been timed, but the selected archive changed, we simply "swap" their archives without
+        adding a new backfill timing. The swapped MJDs are recorded in notes["swapped_mjds"] of that timing. A real example 
+        to illustrate why we need this mechanism: in "opd" mode, CHIME/Pulsar data of a day arriving after the CHAMPSS data 
+        of that day was timed, while the former has a higher priority, should not trigger a new backfill timing on its own.
 
         The order is:
         1. If a new observation is pending, the backfilled MJDs are added first, the one closest to the center (i.e., mean) of the
@@ -942,16 +954,31 @@ class TimingPipeline:
             return False
 
         # Get "pending" MJDs (TOAs that hasn't been timed yet and can be added in this new iteration)
+        pending_swap = []
         pending_backfill = []
         pending_new = []
         latest_mjd = max(timed_mjds)
         for mjd in self.archives: # sorted by MJD
             if has_new_toa(mjd):
                 # pending.append(mjd)
-                if mjd <= latest_mjd:
+                if mjd in timed_mjds:
+                    pending_swap.append(mjd) # timed already, but its selected archive changed (e.g., a higher-priority backend arrived later)
+                elif mjd <= latest_mjd:
                     pending_backfill.append(mjd)
                 else:
                     pending_new.append(mjd)
+
+        # Swapped archives are not added on their own, but simply replace the toa from the previously selected archive by the next timing
+        self.swapped_mjds = pending_swap
+        if len(pending_swap) > 0:
+            self.logger.info(f"A newer replacement for the previously selected archives will be used for {len(pending_swap)} timed MJD(s) ({pending_swap}). ")
+
+            # If nothing else is pending, let the user know how to use the newer replacement archive(s) now
+            if len(pending_new) == 0 and len(pending_backfill) == 0:
+                self.logger.info(
+                    f"To use the newer replacement archive(s) now, run `python champss_timing truncate --psr {self.source.psr} -n 1` "
+                    f"(i.e., removes the latest timing at MJD {last_timing_info['mjd']}) and rerun the pipeline. "
+                )
 
         if len(pending_backfill) == 0 and len(pending_new) == 0:
             return []
