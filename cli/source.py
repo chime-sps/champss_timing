@@ -116,6 +116,7 @@ class TimingSources(Mapping):
         source = TimingSource(self.get_psrdir_path(psr), force=force, logger=self.logger.copy())
 
         # Add jumps to the timing source
+        # (We have add jumps in the order of the backend priority so that TimingSource.merge_split_transits still works)
         for bknd, bknd_info in self.backends.items():
             source.add_jump(rcvr=bknd, jump_val=bknd_info["jump"][0], jump_err=bknd_info["jump"][1])
 
@@ -152,6 +153,9 @@ class TimingSources(Mapping):
                     rcvr=ar_info["rcvr"], 
                     mjd=ar_info["mjd"]
                 )
+
+        # Merge the observations of a transit split over neighbouring MJD indices (see TimingSource.merge_split_transits)
+        source.merge_split_transits()
 
     def masterdb(self, readonly=True, **kwargs):
         """

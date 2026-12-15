@@ -486,11 +486,12 @@ class TimingSource:
         # Round the MJD to one decimal place as the index 
         # This is okay since the observations from different digital instruments at CHIME on the 
         # same day will have the same rounded MJD (i.e., they are unlikely to be separated by 1/10 day = 2.4 hours).
-        # (With some test, this will split 4% of multi-backend transits into two transits... a potential solution see above)
+        # (In the master database, ~4% of multi-backend transits are split into two indices due to the rounding of MJDs.)
         # NOTE: DO NOT CHANGE THIS ROUNDING FOR AN EXISTING TIMING SOURCE without rerunning its timing (i.e., truncate and start over).
-        #       In the main pipeline, timing data are indiced by these rounded MJDs.It matches the data with these rounded MJDs to determine 
-        #       which observations belong to which timing (see timed_mjds in pipeline.timing). A safer way would be to group them by transit 
-        #       number and by gaps. 
+        #       In the main pipeline, timing data are indexed by these rounded MJDs. It matches the data with these rounded MJDs to determine
+        #       which observations belong to which timing (see timed_mjds in pipeline.timing). A natural and safer way would be to index them by
+        #       transit number, but existing timing sources would need a migration of their recorded MJDs. Instead, as a patch, 
+        #       merge_split_transits will merge them back into one after all observations are added so that the pipeline is still backward compatible.
         if round(mjd, 1) not in self.data:
             self.data[round(mjd, 1)] = []
 
@@ -550,6 +551,43 @@ class TimingSource:
         if logger is None:
             logger = self.logger
         return archive_cache(self.psrdir, db_hdl=db_hdl, logger=logger)
+
+    def merge_split_transits(self, merge_width=0.25):
+        """
+        This is a patch to handle transits that are split over neighbouring MJD indices due to rounding (see notes under add_obs)
+        This function should be called once all observations are added (e.g., see cli.source.load), so that all users of self.data see the merged indices.
+
+        Parameters:
+        - merge_width: Maximum gap (in days) between the observations of neighbouring indices to merge them.
+
+        """
+
+        # Backend priority (jumps are indiced by their priority, see cli/source.py)
+        priority = list(self.jumps.keys())
+
+        def priority_index(obs):
+            if obs.rcvr in priority:
+                return priority.index(obs.rcvr)
+            return len(priority) # unknown backends last
+
+        # Group neighbouring indices whose observations are close enough to be the same transit
+        groups = []
+        for mjd in sorted(self.data):
+            obs_list = list(self.data[mjd])
+            if len(groups) > 0:
+                gap = min(obs.mjd for obs in obs_list) - max(obs.mjd for obs in groups[-1])
+                if gap < merge_width:
+                    groups[-1] += obs_list
+                    continue
+            groups.append(obs_list)
+
+        # Index each group by the rounded MJD of its highest-priority observation (see add_obs)
+        merged = {}
+        for obs_list in groups:
+            obs_list.sort(key=priority_index) # keep the priority order of the backends
+            merged[round(obs_list[0].mjd, 1)] = obs_list
+
+        self.data = merged
 
     def data_dict(self):
         """Observations in the format used by the pipeline: {mjd: [{"path", "label", "rcvr", "mjd"}, ...]} (sorted by mjd)"""
