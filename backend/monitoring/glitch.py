@@ -232,7 +232,7 @@ class Main:
         self.basic_checker_results = basic_checker_results
 
         # Get timing info
-        self.timing_info = self.db_hdl.get_all_timing_info()
+        self.timing_info = self.db_hdl.get_all_timing_info(include_backfill=False)
     
     def check(self):
         """

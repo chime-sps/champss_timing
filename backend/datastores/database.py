@@ -444,13 +444,29 @@ class database:
         if commit:
             self.conn.commit()
      
-    def get_all_timing_info(self, mjd_sort=False):
+    def get_all_timing_info(self, mjd_sort=False, include_backfill=True):
+        """
+        Get all timing info, ordered by timestamp (i.e., the last one is the latest timing).
+
+        Parameters:
+        - mjd_sort: Sort the timing info by the number of observation MJDs instead.
+        - include_backfill: Include BACKFILL timing info (default: True).
+            Without them, each timing info adds a new latest MJD (i.e., "mjd" strictly increases).
+            Timing info from earlier versions have no BACKFILL remark and are always included.
+        """
+
         self.cur.execute("SELECT * FROM timing_info ORDER BY timestamp")
         timing_info_raw = self.cur.fetchall()
 
         timing_info = []
         for info in timing_info_raw:
-            timing_info.append(self.format_timing_info(info))
+            formatted_info = self.format_timing_info(info)
+
+            # Skip BACKFILL timing info if requested
+            if not include_backfill and "BACKFILL" in formatted_info["notes"]["remark"]:
+                continue
+
+            timing_info.append(formatted_info)
 
         if mjd_sort:
             return self.sort_timing_info(timing_info)

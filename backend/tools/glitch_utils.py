@@ -34,8 +34,9 @@ class glitch_utils():
         self.logger = logger
 
     def initialize(self):
-        # timing info
-        all_timing_info = self.db_hdl.get_all_timing_info()
+        # timing info 
+        # (set include_backfill=False, so day 0 and day 1 are the timings that added the previous and the latest observation)
+        all_timing_info = self.db_hdl.get_all_timing_info(include_backfill=False)
         self.timing_info_day0 = all_timing_info[-2]
         self.timing_info_day1 = all_timing_info[-1]
 
