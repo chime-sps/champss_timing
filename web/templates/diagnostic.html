@@ -434,6 +434,9 @@
                 </div>
 
                 <script>
+                    // Common MJD range (x-axis) of the diagnostic plots below (null: Plotly picks the range)
+                    var mjd_range = {{ sources[source_id].get_mjd_range() | tojson }};
+
                     var resids = {{ sources[source_id].get_resids() | safe }};
                     var trace_resids = {
                         x: resids["mjd"],
@@ -471,6 +474,7 @@
                         // title: 'Timing Residuals',
                         xaxis: {
                             title: 'MJD',
+                            range: mjd_range ? mjd_range.slice() : null, // same MJD range for the residuals, SNRs and fitted parameters (a copy for each plot; see get_mjd_range)
                             showline: true,
                             showgrid: true,
                             zeroline: true, 
@@ -494,7 +498,8 @@
                         margin: {'t':50,'l':110,'b':60,'r':40}
                     };
                     var config = {
-                        responsive: true
+                        responsive: true,
+                        displayModeBar: false // hide the Plotly menu (it overlaps the legend); drag to zoom, double-click to reset
                     };
                     Plotly.newPlot('residuals', [trace_resids, trace_resids_bad], layout, config);
                 </script>
@@ -527,6 +532,7 @@
                         // title: 'SNRs',
                         xaxis: {
                             title: 'MJD',
+                            range: mjd_range ? mjd_range.slice() : null, // same MJD range for the residuals, SNRs and fitted parameters (a copy for each plot; see get_mjd_range)
                             showline: true,
                             showgrid: true,
                             zeroline: true, 
@@ -550,7 +556,8 @@
                         margin: {'t':5,'l':110,'b':60,'r':40}
                     };
                     var config = {
-                        responsive: true
+                        responsive: true,
+                        displayModeBar: false // hide the Plotly menu (it overlaps the legend); drag to zoom, double-click to reset
                     };
                     Plotly.newPlot('snrs', traces, layout, config);
                 </script>
@@ -586,20 +593,51 @@
                             label_name = "DM [pc/cm³]";
                         } 
 
-                        var trace = {
-                            x: {{ sources[source_id].parameter_info[param]["mjd"] | safe}},
-                            y: {{ sources[source_id].parameter_info[param]["val"] | safe}},
+                        // Split the timings into regular and BACKFILL ones (plotted at the MJD they added; backfill in gray)
+                        var param_mjd = {{ sources[source_id].parameter_info[param]["mjd"] | safe}};
+                        var param_val = {{ sources[source_id].parameter_info[param]["val"] | safe}};
+                        var param_backfill = {{ sources[source_id].parameter_info[param]["backfill"] | tojson }};
+                        var regular_x = [], regular_y = [], backfill_x = [], backfill_y = [];
+                        for (var i = 0; i < param_mjd.length; i++) {
+                            if (param_backfill[i]) {
+                                backfill_x.push(param_mjd[i]);
+                                backfill_y.push(param_val[i]);
+                            } else {
+                                regular_x.push(param_mjd[i]);
+                                regular_y.push(param_val[i]);
+                            }
+                        }
+
+                        var traces = [{
+                            x: regular_x,
+                            y: regular_y,
                             mode: 'markers',
                             type: 'scatter',
+                            name: 'Timing',
                             marker: {
                                 color: 'black',
                                 symbol: 'x'
                             }
-                        };
+                        }];
+                        if (backfill_x.length > 0) {
+                            traces.push({
+                                x: backfill_x,
+                                y: backfill_y,
+                                mode: 'markers',
+                                type: 'scatter',
+                                name: 'Backfill timing',
+                                visible: 'legendonly', // hidden by default (click the legend to show)
+                                marker: {
+                                    color: 'lightgray',
+                                    symbol: 'x'
+                                }
+                            });
+                        }
                         var layout = {
                             // title: display_name, 
                             xaxis: {
                                 title: 'MJD',
+                                range: mjd_range ? mjd_range.slice() : null, // same MJD range for the residuals, SNRs and fitted parameters (a copy for each plot; see get_mjd_range)
                                 showline: true,
                                 showgrid: true,
                                 zeroline: true, 
@@ -612,13 +650,21 @@
                                 zeroline: true, 
                                 exponentformat: 'power'
                             },
-                            showlegend: false,
+                            showlegend: backfill_x.length > 0, // legend only if there is any backfill timing
+                            legend: {
+                                orientation: 'h',
+                                yanchor: 'bottom',
+                                y: 1.02,
+                                xanchor: 'right',
+                                x: 1
+                            },
                             margin: {'t':5,'l':110,'b':60,'r':40}
                         };
                         var config = {
-                            responsive: true
+                            responsive: true,
+                            displayModeBar: false // hide the Plotly menu (it overlaps the legend); drag to zoom, double-click to reset
                         };
-                        Plotly.newPlot('param_{{ param }}', [trace], layout, config);
+                        Plotly.newPlot('param_{{ param }}', traces, layout, config);
                     </script>
                 {% endfor %}
             </div>
@@ -782,7 +828,7 @@
 
     <style>
         .navbar-side {
-            position: fixed; 
+            position: fixed;
             bottom: 1em; 
             right: 1em; 
             width: unset; 

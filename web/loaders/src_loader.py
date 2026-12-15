@@ -235,8 +235,10 @@ class src_loader():
         for param in all_timing_info[-1]["unfreeze_params"]:
             parameter_info[param] = []
 
+        backfill = [] # whether each timing info is a backfill
         for timing_info in all_timing_info:
-            mjd.append(max(timing_info["obs_mjds"]))
+            mjd.append(max(timing_info["notes"]["added_mjds"]))
+            backfill.append("BACKFILL" in timing_info["notes"]["remark"])
             for key in parameter_info.keys():
                 if key in timing_info["fitted_params"]:
                     parameter_info[key].append(timing_info["fitted_params"][key])
@@ -252,9 +254,24 @@ class src_loader():
                     parameter_info["PMRA"][i] = parameter_info["PMRA"][i] / 24 * 360
 
         for key in parameter_info.keys():
-            parameter_info[key] = {"val": parameter_info[key], "mjd": mjd}
+            parameter_info[key] = {"val": parameter_info[key], "mjd": mjd, "backfill": backfill}
 
         return parameter_info
+
+    def get_mjd_range(self, padding=0.02):
+        """
+        The range of MJD of the timing baseline. 
+        """
+        mjds = []
+        for toa in self.db.get_all_toas():
+            if toa["toa"] != 0: # i.e., corrupted data
+                mjds.append(toa["toa"])
+
+        if len(mjds) == 0:
+            return None
+
+        mjd_padding = max((max(mjds) - min(mjds)) * padding, 1)
+        return [min(mjds) - mjd_padding, max(mjds) + mjd_padding]
 
     def get_statistics(self, from_db=False):
         if not from_db:
@@ -266,8 +283,11 @@ class src_loader():
         mjd = []
         statistics = {"chi2": [], "chi2r": [], "rms": []}
 
+        backfill = [] # whether each timing info is a BACKFILL timing (shown in gray)
         for timing_info in all_timing_info:
-            mjd.append(max(timing_info["obs_mjds"]))
+            # Plot each timing at the MJD it added (same as get_parameter_info)
+            mjd.append(max(timing_info["notes"]["added_mjds"]))
+            backfill.append("BACKFILL" in timing_info["notes"]["remark"])
             statistics["chi2"].append(timing_info["chi2"])
             statistics["chi2r"].append(timing_info["chi2_reduced"])
             statistics["rms"].append(
@@ -280,7 +300,7 @@ class src_loader():
                     statistics[key][i] = 0
 
         for key in statistics.keys():
-            statistics[key] = {"val": statistics[key], "mjd": mjd}
+            statistics[key] = {"val": statistics[key], "mjd": mjd, "backfill": backfill}
 
         return statistics
     
