@@ -20,6 +20,9 @@ parser = argparse.ArgumentParser(description="TMGMaster database utilities. ")
 parser.add_argument("-p", "--psr", type=str, default=None, help="Set a pulsar id to be processed. ")
 parser.add_argument("-id", "--arid", type=str, default=None, help="Set an archive id to be processed. ")
 parser.add_argument("--show-details", action="store_true", default=False, help="Show details of a file. (specified by the pulsar id and archive id)")
+parser.add_argument("--plot", action="store_true", default=False, help="Plot observations for a pulsar. (specified by the pulsar id)")
+parser.add_argument("--include-corrupted", action="store_true", default=False, help="Include corrupted observations in the plot. ")
+parser.add_argument("--savefig", type=str, default=None, help="Save the plot to a file if a path is provided. ")
 parser.add_argument("--set-corrupted", action="store_true", default=False, help="Set a file as corrupted. (specified by the pulsar id and archive id)")
 parser.add_argument("--auto-insert-raw-data", action="store_true", help="Auto insert all data into database. ")
 parser.add_argument("--placeholder-if-corrupted", action="store_true", default=False, help="Insert placeholder if a file is corrupted. ")
@@ -68,6 +71,11 @@ elif args.set_corrupted:
         logger.error("Please specify both pulsar id and archive id to set a file as corrupted. ")
     else:
         cli_masterdb_hdl.set_corrupted(psr_id=args.psr, ar_id=args.arid)
+elif args.plot:
+    if args.psr is None:
+        logger.error("Please specify a pulsar id to plot observations. ")
+    else:
+        cli_masterdb_hdl.plot(psr_id=args.psr, include_corrupted=args.include_corrupted, savefig=args.savefig)
 else:
     if args.psr is not None and args.arid is not None:
         cli_masterdb_hdl.show_details(psr_id=args.psr, ar_id=args.arid)

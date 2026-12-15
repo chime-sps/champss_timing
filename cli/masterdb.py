@@ -241,3 +241,64 @@ class CLIMasterDBHandler:
             except Exception as e:
                 self.logger.error(f"Failed to show details for {psr_id} -> {ar_id}: {e}")
                 self.logger.error(traceback.format_exc())
+
+    def plot(self, psr_id, include_corrupted=False, savefig=None):
+        import matplotlib.pyplot as plt
+        from astropy.time import Time
+        from backend.pipecore.plot import BACKEND_COLORS
+        
+        with tmg_master(self.db_path, fast_mode=True, mem_gb=self.fast_mode_mem_gb) as tm_hdl:
+            try:
+                # Get every observations
+                record = tm_hdl.get_raw_data(psr_id=psr_id)
+                if not include_corrupted:
+                    record = [r for r in record if r["status"] != "corrupted"]
+
+                # Index record by backends
+                record_by_backend = {}
+                for r in record:
+                    backend = r["backend"]
+                    if backend not in record_by_backend:
+                        record_by_backend[backend] = []
+                    record_by_backend[backend].append(r)
+
+                if record:
+                    _, ax = plt.subplots(figsize=(12, 3))
+
+                    for i, (b, rec) in enumerate(record_by_backend.items()):
+                        # Get mjds and time label
+                        mjds = [r["mjd"] for r in rec]
+
+                        # Get colour
+                        color = BACKEND_COLORS[i % len(BACKEND_COLORS)]
+
+                        # Plot observations
+                        plt.plot(mjds, [b]*len(mjds), '|', color=color, linestyle='None', alpha=0.75)
+
+                    # Convert x-axis mjds to dates
+                    label_mjds = ax.get_xticks()
+                    label_dates = []
+                    for mjd in label_mjds:
+                        label_dates.append(Time(mjd, format='mjd').iso.split()[0])
+                    
+                    # Set twin x axis for dates
+                    ax2 = ax.twiny()
+                    ax2.set_xlim(ax.get_xlim())
+                    ax2.set_xticks(ax.get_xticks())
+                    ax2.set_xticklabels(label_dates)
+                    ax2.set_xlabel("Date")
+
+
+                    plt.xlabel("MJD")
+                    plt.ylabel("Backend")
+                    plt.legend()
+                    plt.title(f"Observations for {psr_id}")
+                    if savefig:
+                        plt.savefig(savefig)
+                    else:
+                        plt.show()
+                else:
+                    self.logger.warning(f"No observations found for {psr_id}.")
+            except Exception as e:
+                self.logger.error(f"Failed to plot observations for {psr_id}: {e}")
+                self.logger.error(traceback.format_exc())

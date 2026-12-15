@@ -8,6 +8,8 @@ import  astropy.units as u
 import matplotlib.pyplot as plt
 from scipy.ndimage import gaussian_filter1d
 
+BACKEND_COLORS = ["black", "darkblue", "darkred", "darkgreen", "darkgoldenrod"]
+
 class plot:
     def __init__(self, db_path=None, db_hdl=None):
         self.db_path = db_path
@@ -18,7 +20,7 @@ class plot:
         self.archive_info_file_inxed = {}
         self.toas = []
         self.toas_mjdint_idxed = {}
-        self.label_colors = ["black", "darkblue", "darkred", "darkgreen", "darkgoldenrod"]
+        self.label_colors = BACKEND_COLORS
         self.ignore_ephm_keys = [
             "INFO", 
             "TIMEEPH", 
