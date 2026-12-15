@@ -110,11 +110,14 @@ class plot:
             "n_params": [], 
             "params_x": [], 
             "params_y": [], 
+            "color_chi2": [],
+            "color_params": [],
 
             # Amplitudes
             "amps": [], 
-            "amps_normalized": [], 
-            "stacked_amps": [], 
+            "amps_normalized": [],
+            "stacked_amps": [],
+            "amps_start_mjd": None, # MJD (integer day) of the first row of amps (row i is MJD amps_start_mjd + i)
 
             # Other
             "fitted_params": {}, 
@@ -165,30 +168,40 @@ class plot:
         #     last_mjd = max(this_timing["obs_mjds"])
 
         for this_timing in self.timing_info:
-            plot_data["mjds"].append(np.max(this_timing["obs_mjds"]))
+            this_mjd = np.max(this_timing["obs_mjds"])
+            this_added_mjd = np.max(this_timing["notes"]["added_mjds"])
+
+            if "BACKFILL" in this_timing["notes"]["remark"]:
+                this_color = "lightgray" # set backfilled iterations to gray
+            else:
+                this_color = "k"
+            
+            plot_data["mjds"].append(this_added_mjd)
             plot_data["chi2r"].append(this_timing["chi2_reduced"])
+            plot_data["color_chi2"].append(this_color)
 
             plot_data["n_params"].append(len(this_timing["unfreeze_params"]))
             for this_param in this_timing["unfreeze_params"]:
-                plot_data["params_x"].append(np.max(this_timing["obs_mjds"]))
+                plot_data["params_x"].append(this_added_mjd)
                 plot_data["params_y"].append(this_param)
+                plot_data["color_params"].append(this_color)
 
             plot_data["rms"].append(np.sqrt(np.mean(np.array(this_timing["residuals"]["val"])**2)))
 
             if "FITTING_FAILED" in this_timing["notes"]["remark"]:
-                plot_data["fitting_failure_remarks"].append(np.max(this_timing["obs_mjds"]))
+                plot_data["fitting_failure_remarks"].append(this_mjd)
 
             if "CLUSTERING_FITTER_IMPROVED" in this_timing["notes"]["remark"]:
-                plot_data["clustering_fitting_remarks"].append(np.max(this_timing["obs_mjds"]))
+                plot_data["clustering_fitting_remarks"].append(this_mjd)
 
             if "TIMING_SOURCE_UPDATED" in this_timing["notes"]["remark"]:
-                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Source Updated"))
+                plot_data["timing_source_update_remarks"].append((this_mjd, "Timing Source Updated"))
 
             if "TIMING_MODEL_MERGED" in this_timing["notes"]["remark"]:
-                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Model Merged"))
+                plot_data["timing_source_update_remarks"].append((this_mjd, "Timing Model Merged"))
 
             if "TIMING_MODEL_FORCE_MERGED" in this_timing["notes"]["remark"]:
-                plot_data["timing_source_update_remarks"].append((np.max(this_timing["obs_mjds"]), "Timing Model Force Merged"))
+                plot_data["timing_source_update_remarks"].append((this_mjd, "Timing Model Force Merged"))
 
         # get files and metadata
         profiles_mjd_idxed = {}
@@ -219,6 +232,7 @@ class plot:
 
         # get daily profiles
         profiles_epochs = np.array(list(profiles_mjd_idxed.keys()))
+        plot_data["amps_start_mjd"] = int(np.floor(np.min(profiles_epochs))) # one row per day from the first observation
         last_mjd = 0
         no_obs_since_last = False
         for mjd in range(int(np.floor(np.min(profiles_epochs))), int(np.floor(np.max(profiles_epochs))) + 1):
@@ -409,8 +423,9 @@ class plot:
         axs_amps.set_xlabel("Phase")
         axs_amps.set_ylabel("MJD")
         # axs_amps.set_yticklabels(self._round_axis(axs_amps.get_yticks(), 1), rotation=90, fontdict={"verticalalignment": "center"})
-        y_ticks_loc = np.linspace(1, max(plot_data["mjds"]) - min(plot_data["mjds"]), 7)
-        y_ticks_lab = y_ticks_loc + min(plot_data["mjds"])
+        ## row i of the image is MJD amps_start_mjd + i (one row per day), so label the rows from amps_start_mjd
+        y_ticks_loc = np.linspace(0, len(plot_data["amps_normalized"]) - 1, 7)
+        y_ticks_lab = y_ticks_loc + plot_data["amps_start_mjd"]
         axs_amps.set_yticks(y_ticks_loc)
         axs_amps.set_yticklabels(self._round_axis(y_ticks_lab, 1), rotation=90, fontdict={"verticalalignment": "center"})
         axs_amps.set_title("Amplitudes of single observations")
@@ -428,7 +443,7 @@ class plot:
             ax_right.set_ylim(axs_amps.get_ylim())
             # ax_right.set_yticks(np.array(plot_data["bad_toa_mjds"]) - min(plot_data["mjds"]))
             # ax_right.set_yticklabels(["←"] * len(plot_data["bad_toa_mjds"]), fontdict={"verticalalignment": "center"}, color="r")
-            ax_right.set_yticks(np.array(bad_mjds) - min(plot_data["mjds"]) + 1)
+            ax_right.set_yticks(np.floor(bad_mjds) - plot_data["amps_start_mjd"]) # mark the row (day) of each bad MJD
             ax_right.set_yticklabels(bad_mjds_label, fontdict={"verticalalignment": "center"}, color="r")
             ax_right.tick_params(axis='y', which='both', length=0)  # hide ticks
             # ax_right.set_title("Red marks indicate bad TOAs. '?' marks indicate bad files.")
@@ -488,7 +503,8 @@ class plot:
         chi2r_gs = axs[1, 1].get_gridspec()
         axs_chi2r = fig.add_subplot(chi2r_gs[1, 1:4])
         axs_chi2r.axhline(y=1, color="k", linestyle="--", alpha=0.25)
-        axs_chi2r.plot(plot_data["mjds"], plot_data["chi2r"], "kx", label="CHI2R")
+        # axs_chi2r.plot(plot_data["mjds"], plot_data["chi2r"], "kx", label="CHI2R")
+        axs_chi2r.scatter(plot_data["mjds"], plot_data["chi2r"], c=plot_data["color_chi2"], label="CHI2R", marker="x")
         axs_chi2r.set_yscale("log")
         # axs_chi2r.set_title("Reduced Chi2")
         axs_chi2r.set_xlabel("MJD")
@@ -544,7 +560,8 @@ class plot:
         ## combine the 2 grids
         n_params_gs = axs[2, 1].get_gridspec()
         axs_n_params = fig.add_subplot(n_params_gs[2, 1:4])
-        axs_n_params.plot(plot_data["params_x"], plot_data["params_y"], "k.", label="Nparams")
+        # axs_n_params.plot(plot_data["params_x"], plot_data["params_y"], "k.", label="Nparams")
+        axs_n_params.scatter(plot_data["params_x"], plot_data["params_y"], c=plot_data["color_params"], marker=".", label="Nparams")
         # axs_n_params.set_title("N Params")
         axs_n_params.set_xlabel("MJD")
         axs_n_params.set_ylabel("Parameters Fitted")

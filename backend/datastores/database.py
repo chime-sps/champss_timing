@@ -495,6 +495,10 @@ class database:
             "notes": notes
         }
 
+        # Backward compatible for older versions that do not have the "added_mjds" field in notes
+        if notes["added_mjds"] is None and len(obs_mjds) > 0:
+            notes["added_mjds"] = [max(obs_mjds)]
+
         return formatted_info
 
     def sort_timing_info(self, timing_info):
