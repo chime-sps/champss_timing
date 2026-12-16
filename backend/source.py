@@ -10,9 +10,7 @@ from dataclasses import dataclass, fields, asdict
 from backend.utils.utils import utils
 from backend.utils.logger import logger
 from backend.utils.tempfile import TempDir
-from backend.pipecore.config import load_template
 from backend.datastores.database import database, quicklook_db
-from backend.datastores.archive_cache import archive_cache
 
 def is_parfile_valid(parfile):
     """Check if a parfile is valid."""
@@ -36,6 +34,8 @@ def is_parfile_valid(parfile):
 
 def is_template_valid(template):
     """Check if a template is valid."""
+
+    from backend.pipecore.config import load_template
 
     # Check if template exists
     if not os.path.isfile(template):
@@ -548,8 +548,11 @@ class TimingSource:
         - Archive cache handle.
         """
 
+        from backend.datastores.archive_cache import archive_cache
+
         if logger is None:
             logger = self.logger
+            
         return archive_cache(self.psrdir, db_hdl=db_hdl, logger=logger)
 
     def merge_split_transits(self, merge_width=0.25):
