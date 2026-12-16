@@ -3,10 +3,28 @@ import glob
 import traceback
 import shutil
 import time
+import contextlib
 from multiprocessing import Pool
 from backend.datastores.tmg_master import tmg_master
 from backend.utils.utils import utils
 from backend.utils.logger import logger
+
+def read_raw_data_file(payload):
+    """
+    Read a raw data file in a worker process (see tmg_master.read_raw_data_file; no database access).
+
+    Parameters:
+    - payload: (psr_id, location, backend, placeholder_if_corrupted)
+
+    Returns:
+    - (payload, row, error): row is None if reading failed, error is (message, traceback) or None.
+    """
+    psr_id, location, backend, placeholder_if_corrupted = payload
+    try:
+        row = tmg_master.read_raw_data_file(location, backend, format="auto", placeholder_if_corrupted=placeholder_if_corrupted)
+        return payload, row, None
+    except Exception as e:
+        return payload, None, (str(e), traceback.format_exc())
 
 class CLIMasterDBHandler:
     def __init__(self, db_path, backends, fast_mode_mem_gb, logger=logger()):
@@ -34,14 +52,17 @@ class CLIMasterDBHandler:
         print(f"Listing files in {path.replace('%PSR%', psr)}")
         return glob.glob(path.replace("%PSR%", psr))
     
-    def insert_data(self, placeholder_if_corrupted, psr=None):
+    def insert_data(self, placeholder_if_corrupted, psr=None, ncpus=1):
         with tmg_master(self.db_path, fast_mode=True, mem_gb=self.fast_mode_mem_gb) as tm_hdl:
             db_records = tm_hdl.get_ar_ids_idxed_by_psr_id()
 
             for bknd, info in self.backends.items():
                 self.logger.info(f"Inserting raw data from {info['label']} (path: {info['data_path']})")
                 files = self.ls(info['data_path'], psr=psr)
-                for i, file in enumerate(files):
+
+                # Files not in the database yet
+                tasks = []
+                for file in files:
                     this_psr = file.split("/")[-2] # TODO: there should be a better way to get the pulsar ID!!
                     ar_id = utils.get_archive_id(file)
 
@@ -49,20 +70,27 @@ class CLIMasterDBHandler:
                         if ar_id in db_records[this_psr]:
                             continue
 
-                    self.logger.debug(f"[{i+1}/{len(files)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
+                    tasks.append((this_psr, file, bknd, placeholder_if_corrupted))
 
-                    try:
-                        tm_hdl.insert_raw_data_from_file(
-                            psr_id = this_psr, 
-                            location = file, 
-                            backend = bknd, 
-                            format = "auto", 
-                            skip_if_exists = True, 
-                            placeholder_if_corrupted = placeholder_if_corrupted
-                        )
-                    except Exception as e:
-                        self.logger.error(f"Failed to insert: {this_psr} -> {file} ({e})")
-                        self.logger.error(traceback.format_exc())
+                # Read and insert
+                with (Pool(processes=ncpus) if ncpus > 1 else contextlib.nullcontext()) as pool:
+                    # Read the raw data files using the worker pool
+                    results = pool.imap(read_raw_data_file, tasks) if pool is not None else map(read_raw_data_file, tasks)
+
+                    # Insert the read data into the database
+                    for i, ((this_psr, file, _, _), row, error) in enumerate(results):
+                        self.logger.debug(f"[{i+1}/{len(tasks)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
+
+                        if error is not None:
+                            self.logger.error(f"Failed to insert: {this_psr} -> {file} ({error[0]})")
+                            self.logger.error(error[1])
+                            continue
+
+                        try:
+                            tm_hdl.insert_raw_data(psr_id=this_psr, **row, skip_if_exists=True)
+                        except Exception as e:
+                            self.logger.error(f"Failed to insert: {this_psr} -> {file} ({e})")
+                            self.logger.error(traceback.format_exc())
 
             # # CHAMPSS
             # self.logger.info(f"Inserting raw data from CHAMPSS (path: {self.path_champss})")

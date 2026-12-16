@@ -41,7 +41,12 @@ class utils:
             else:
                 return None
         
-        return md5(open(filename, 'rb').read()).hexdigest()
+        # Read in chunks (8 MB) so that large files (e.g., filterbank files of a few GB) are not loaded into memory at once
+        hasher = md5()
+        with open(filename, 'rb') as f:
+            for chunk in iter(lambda: f.read(8 * 1024 * 1024), b''):
+                hasher.update(chunk)
+        return hasher.hexdigest()
     
     @staticmethod
     def get_archive_id(archive):

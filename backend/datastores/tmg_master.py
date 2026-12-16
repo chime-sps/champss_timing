@@ -151,7 +151,7 @@ class tmg_master:
         self.cur.execute("SELECT version FROM info")
         return self.cur.fetchone()[0]
     
-    def insert_raw_data(self, psr_id, ar_id, location, mjd, md5sum, size, format, backend, status, metadata, notes, skip_if_exists=False):
+    def insert_raw_data(self, psr_id, ar_id, location, mjd, md5sum, size, format, backend, status, metadata, notes, skip_if_exists=False, commit=True):
         if self.readonly:
             raise Exception("Cannot insert data into readonly database.")
 
@@ -170,12 +170,49 @@ class tmg_master:
                 return
         
         self.cur.execute("INSERT INTO raw_data (psr_id, ar_id, location, mjd, md5sum, size, format, backend, status, metadata, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (psr_id, ar_id, location, mjd, md5sum, size, format, backend, status, json.dumps(metadata), json.dumps(notes)))
-        self.conn.commit()
+        
+        if commit:
+            self.conn.commit()
 
     def insert_raw_data_from_file(self, psr_id, location, backend, format="auto", skip_if_exists=False, placeholder_if_corrupted=False):
+        """Insert a single file into the raw_data table.
+
+        Parameters:
+        - psr_id: Pulsar ID.
+        - location: Path to the raw data file.
+        - backend: Backend of the file.
+        - format: "archive", "filterbank" or "auto" (determined from the file).
+        - skip_if_exists: If True, skip insertion if the archive (psr_id, ar_id) is already in the database.
+        - placeholder_if_corrupted: If True, insert a placeholder for corrupted files instead of raising an exception.
+
+        Returns:
+        - Result of insert_raw_data.
+        """
+        
         if self.readonly:
             raise Exception("Cannot insert data into readonly database.")
+
+        # Read raw data
+        row = tmg_master.read_raw_data_file(location, backend, format=format, placeholder_if_corrupted=placeholder_if_corrupted, logger=self.logger)
         
+        return self.insert_raw_data(psr_id=psr_id, **row, skip_if_exists=skip_if_exists)
+
+    @staticmethod
+    def read_raw_data_file(location, backend, format="auto", placeholder_if_corrupted=False, logger=logger()):
+        """
+        Read a raw data file and get its values for the raw_data table
+
+        Parameters:
+        - location: Path to the raw data file.
+        - backend: Backend of the file.
+        - format: "archive", "filterbank" or "auto" (determined from the file).
+        - placeholder_if_corrupted: If the file is unrecognized (e.g., corrupted), return a placeholder (status "corrupted", MJD 0) instead of raising an exception.
+        - logger: Logger.
+
+        Returns:
+        - Dictionary of the arguments of insert_raw_data, except psr_id, skip_if_exists and commit.
+        """
+
         # Get file format by try to read the file
         try:
             readout_format = utils.get_raw_data_format(location)
@@ -187,7 +224,7 @@ class tmg_master:
             if not placeholder_if_corrupted:
                 raise Exception(f"File {location} is unrecognized. This may be due to corruption.")
             else:
-                self.logger.info(f"File {location} is unrecognized. Inserting placeholder for corrupted file.")
+                logger.info(f"File {location} is unrecognized. Inserting placeholder for corrupted file.")
 
                 # guess the format from the extension
                 if format == "auto":
@@ -198,9 +235,8 @@ class tmg_master:
                     else:
                         raise Exception(f"Cannot guess format from extension. Please provide format explicitly.")
 
-                # insert placeholder
-                return self.insert_raw_data(
-                    psr_id = psr_id, 
+                # placeholder
+                return dict(
                     ar_id = utils.get_archive_id(location), 
                     location = location,
                     mjd = 0,
@@ -210,8 +246,7 @@ class tmg_master:
                     backend = backend,
                     status = "corrupted",
                     metadata = {},
-                    notes = {}, 
-                    skip_if_exists=skip_if_exists
+                    notes = {}
                 )
 
         # Automatically determine the format if not provided
@@ -220,8 +255,7 @@ class tmg_master:
 
         if format == "archive":
             au = ArchiveReader(location)
-            return self.insert_raw_data(
-                psr_id = psr_id, 
+            return dict(
                 ar_id = utils.get_archive_id(location), 
                 location = location,
                 mjd = au.get_mjd(),
@@ -231,13 +265,11 @@ class tmg_master:
                 backend = backend,
                 status = "good",
                 metadata = au.get_metadata(),
-                notes = {}, 
-                skip_if_exists=skip_if_exists
+                notes = {}
             )
         elif format == "filterbank":
             fu = FilterbankReader(location)
-            return self.insert_raw_data(
-                psr_id = psr_id, 
+            return dict(
                 ar_id = utils.get_archive_id(location),
                 location = location, 
                 mjd = fu.get_mjd(),
@@ -247,8 +279,7 @@ class tmg_master:
                 backend = backend,
                 status = "good",
                 metadata = fu.get_metadata(),
-                notes = {}, 
-                skip_if_exists=skip_if_exists
+                notes = {}
             )
         else:
             raise Exception(f"Unrecognized format")

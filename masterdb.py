@@ -27,6 +27,7 @@ parser.add_argument("--set-corrupted", action="store_true", default=False, help=
 parser.add_argument("--auto-insert-raw-data", action="store_true", help="Auto insert all data into database. ")
 parser.add_argument("--placeholder-if-corrupted", action="store_true", default=False, help="Insert placeholder if a file is corrupted. ")
 parser.add_argument("--cleanup-raw-data", action="store_true", help="Cleanup unused raw data on the disk. ")
+parser.add_argument("--ncpus", type=int, default=1, help="Number of CPUs to use to read the files for --auto-insert-raw-data. ")
 parser.add_argument("--mem", type=str, default="1G", help="Memory to use (e.g., 5G, 5M) for database fast mode. ")
 args = parser.parse_args()
 logger.info(f"TMGMaster path: {sources.paths.masterdb}")
@@ -54,7 +55,7 @@ if args.auto_insert_raw_data:
     logger.info(f"Add placehold if a file is corrupted: {args.placeholder_if_corrupted}")
 
     # Run action
-    cli_masterdb_hdl.insert_data(placeholder_if_corrupted=args.placeholder_if_corrupted, psr=args.psr)
+    cli_masterdb_hdl.insert_data(placeholder_if_corrupted=args.placeholder_if_corrupted, psr=args.psr, ncpus=args.ncpus)
 
 elif args.cleanup_raw_data:
     logger.debug("Cleanup unused raw data on the disk. ")
