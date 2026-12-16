@@ -56,7 +56,7 @@ if __name__ == "__main__":
             "config": "Setup, show, or edit the configuration file.",
         },
         "Diagnostics": {
-            "query": "Query information about a timing source (info, timing, parfile, dealias, toas).",
+            "query": "Query information about the timing sources (info, timing, parfile, dealias, toas, list).",
             "pintk": "Generate par and tim files and run pintk.",
         },
         "Miscellaneous": {

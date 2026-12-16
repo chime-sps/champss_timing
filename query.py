@@ -27,7 +27,15 @@ subparsers.add_parser("dealias", parents=[psr_parser], help="Show the dealias hi
 
 subparsers.add_parser("toas", parents=[psr_parser], help="Show the TOAs in the source database.")
 
+subparsers.add_parser("list", help="List all timing sources.")
+
 args = parser.parse_args()
+
+# List the timing sources (no database is opened)
+if args.query == "list":
+    for psr in sources.list():
+        print(psr)
+    sys.exit()
 
 # Run the query
 try:
