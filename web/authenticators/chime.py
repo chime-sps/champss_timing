@@ -25,8 +25,7 @@ class Main:
         Initialize the authenticator.
         """
         
-        # Initialize the PAM module for authentication
-        self.pam = pam.pam()
+        pass
 
     def authenticate(self, **kwargs):
         """
@@ -41,7 +40,9 @@ class Main:
             True if authentication is successful, False otherwise.
         """
         
-        return self.pam.authenticate(
+        # Use a new PAM object for each login: a pam.pam() object keeps the handle of its current login,
+        # so sharing one between the request threads crashes the server (segmentation fault) when two users log in at the same time
+        return pam.pam().authenticate(
             kwargs.get("username"), 
             kwargs.get("password")
         )
