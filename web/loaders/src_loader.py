@@ -6,6 +6,7 @@ import time
 import base64
 import numpy as np
 import hashlib
+import threading
 from scipy.spatial import KDTree
 from backend.pipecore.checker import checker, checker_pickle
 from backend.datastores.database import database
@@ -22,6 +23,25 @@ def normalize_profile(profile):
     profile = data_quality_utils.remove_baseline(profile)
     profile = profile / np.max(profile)
     return profile.tolist()
+
+class LockedDatabase:
+    """
+    A patch that wraps a database handler that holds a lock during every method call (i.e., one query at a time) to fix threading issues with sqlite3 connections.
+    """
+
+    def __init__(self, db, lock):
+        self._db = db
+        self._lock = lock
+
+    def __getattr__(self, name):
+        attr = getattr(self._db, name)
+        if not callable(attr):
+            return attr
+
+        def locked_call(*args, **kwargs):
+            with self._lock:
+                return attr(*args, **kwargs)
+        return locked_call
 
 class src_loader():
     def __init__(self, source_dir, query_simbad=True):
@@ -42,6 +62,10 @@ class src_loader():
         self.psr_id = source_dir.split("/")[-1]
         self.psr_id_esc = self.psr_id.replace("+", "p").replace("-", "m")
         self.initialized = False
+
+        # Initialize locks for thread-safe database and checker access
+        self.db_lock = threading.RLock() # one database query at a time
+        self.checker_lock = threading.Lock() # one checker run at a time (the others wait and use its results)
 
         self.last_timing_info = {}
         self.last_archive_info = {}
@@ -70,7 +94,10 @@ class src_loader():
         self.plot_colors = ["black", "red", "blue", "green", "orange", "purple", "brown", "pink", "gray"]
 
     def connect_db(self):
-        self.db = database(self.source_dir + "/champss_timing.sqlite3.db", readonly=True, readonly_tempdir="/tmp")
+        self.db = LockedDatabase(
+            database(self.source_dir + "/champss_timing.sqlite3.db", readonly=True, readonly_tempdir="/tmp"), 
+            self.db_lock
+        )
         self.db.initialize()
 
     def initialize(self):
@@ -134,10 +161,11 @@ class src_loader():
             print(traceback.format_exc())
 
         try:
-            # Get checker warnings
-            if self.checker_warnings is None:
-                self.checker_warnings = self.get_checker_warnings()
-                self.checker_warnings_length = len(self.checker_warnings)
+            # Get checker warnings (run once and other threads requesting it meanwhile wait for the result)
+            with self.checker_lock:
+                if self.checker_warnings is None:
+                    self.checker_warnings = self.get_checker_warnings()
+                    self.checker_warnings_length = len(self.checker_warnings)
 
             # Update tags to check for checker warnings
             self.tags = self.get_all_tags()

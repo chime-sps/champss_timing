@@ -215,6 +215,10 @@ class dir_loader():
         for source in self.sources.values():
             source.cleanup()
 
+        # Reset the state of sources and preload_thread so that they will be loaded again in initialize()
+        self.sources = {}
+        self.preload_thread = None
+
         # # Stop update checker
         # if self.auto_update:
         #     print("Stopping update checker...")
