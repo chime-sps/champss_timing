@@ -52,127 +52,100 @@ class CLIMasterDBHandler:
         print(f"Listing files in {path.replace('%PSR%', psr)}")
         return glob.glob(path.replace("%PSR%", psr))
     
+    def ls_psr_ids(self, path, psr=None):
+        """
+        List the pulsar names that have a data directory for the given path.
+
+        The function assumes that the pulsar ID is represented by a directory in the path 
+        where %PSR% appears (e.g., /data/%PSR%/*.ar)
+        
+        Parameters:
+        - path: data path, with %PSR% as a whole directory name (e.g., /data/%PSR%/*.ar)
+        - psr: pulsar ID (or a glob pattern), all pulsars if None
+
+        Returns:
+        - list of pulsar names (in the order returned by glob)
+        """
+        
+        if psr is None:
+            psr = "*"
+
+        # Sanity check: the path must contain %PSR%
+        if "%PSR%" not in path:
+            raise ValueError(f"The data path does not contain %PSR%: {path}")
+
+        # Split the path at the (first) %PSR%
+        before, after = path.split("%PSR%", 1)
+
+        # %PSR% has to be a whole directory name, otherwise the directory name is not the pulsar ID
+        if (before != "" and not before.endswith("/")) or not after.startswith("/"):
+            raise ValueError(f"%PSR% must be a whole directory name in the data path: {path}")
+
+        print(f"Listing pulsar directories in {before + psr}")
+        psr_ids = []
+        for psr_dir in glob.glob(before + psr):
+            if os.path.isdir(psr_dir):
+                psr_ids.append(os.path.basename(psr_dir))
+
+        return psr_ids
+
     def insert_data(self, placeholder_if_corrupted, psr=None, ncpus=1):
+        """
+        Insert the raw data files that are not in the database yet.
+
+        Parameters:
+        - placeholder_if_corrupted: insert a placeholder for files that are corrupted
+        - psr: pulsar name (or a glob pattern), all pulsars if None
+        - ncpus: number of worker processes to read the files
+        """
+
         with tmg_master(self.db_path, fast_mode=True, mem_gb=self.fast_mode_mem_gb) as tm_hdl:
-            db_records = tm_hdl.get_ar_ids_idxed_by_psr_id()
+            # Get archive id for each pulsar already in the database
+            db_records = {}
+            for psr_id, ar_ids in tm_hdl.get_ar_ids_idxed_by_psr_id().items():
+                db_records[psr_id] = set(ar_ids) # use set to speed up "in" checks
 
-            for bknd, info in self.backends.items():
-                self.logger.info(f"Inserting raw data from {info['label']} (path: {info['data_path']})")
-                files = self.ls(info['data_path'], psr=psr)
+            # Compare and insert
+            with (Pool(processes=ncpus) if ncpus > 1 else contextlib.nullcontext()) as pool:
+                for bknd, info in self.backends.items():
+                    self.logger.info(f"Inserting raw data from {info['label']} (path: {info['data_path']})")
 
-                # Files not in the database yet
-                tasks = []
-                for file in files:
-                    this_psr = file.split("/")[-2] # TODO: there should be a better way to get the pulsar ID!!
-                    ar_id = utils.get_archive_id(file)
+                    # List psr_ids in the data path for this backend
+                    psr_ids = self.ls_psr_ids(info['data_path'], psr=psr)
 
-                    if this_psr in db_records:
-                        if ar_id in db_records[this_psr]:
-                            continue
+                    for j, this_psr in enumerate(psr_ids):
+                        # Get the list of files of this pulsar that are not in the database yet
+                        tasks = []
+                        for file in glob.glob(info['data_path'].replace("%PSR%", this_psr)):
+                            ar_id = utils.get_archive_id(file)
 
-                    tasks.append((this_psr, file, bknd, placeholder_if_corrupted))
+                            if this_psr in db_records:
+                                if ar_id in db_records[this_psr]:
+                                    continue
 
-                # Read and insert
-                with (Pool(processes=ncpus) if ncpus > 1 else contextlib.nullcontext()) as pool:
-                    # Read the raw data files using the worker pool
-                    results = pool.imap(read_raw_data_file, tasks) if pool is not None else map(read_raw_data_file, tasks)
+                            tasks.append((this_psr, file, bknd, placeholder_if_corrupted))
 
-                    # Insert the read data into the database
-                    for i, ((this_psr, file, _, _), row, error) in enumerate(results):
-                        self.logger.debug(f"[{i+1}/{len(tasks)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
+                        # Read the metadata from the raw data files
+                        if pool is not None:
+                            results = pool.imap(read_raw_data_file, tasks)
+                        else:
+                            results = map(read_raw_data_file, tasks)
 
-                        if error is not None:
-                            self.logger.error(f"Failed to insert: {this_psr} -> {file} ({error[0]})")
-                            self.logger.error(error[1])
-                            continue
+                        # Commit the readout data to the database at once
+                        for i, ((_, file, _, _), row, error) in enumerate(results):
+                            self.logger.debug(f"[pulsar {j+1}/{len(psr_ids)}] [{i+1}/{len(tasks)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
 
-                        try:
-                            tm_hdl.insert_raw_data(psr_id=this_psr, **row, skip_if_exists=True)
-                        except Exception as e:
-                            self.logger.error(f"Failed to insert: {this_psr} -> {file} ({e})")
-                            self.logger.error(traceback.format_exc())
+                            if error is not None:
+                                self.logger.error(f"Failed to insert: {this_psr} -> {file} ({error[0]})")
+                                self.logger.error(error[1])
+                                continue
 
-            # # CHAMPSS
-            # self.logger.info(f"Inserting raw data from CHAMPSS (path: {self.path_champss})")
-            # # champss__files = glob.glob(champss_data__path.replace("%PSR%", "*"))
-            # champss__files = self.ls_champss("*")
-            # for i, path in enumerate(champss__files):
-            #     psr_id = path.split("/")[-2]
-            #     ar_id = utils.get_archive_id(path)
+                            try:
+                                tm_hdl.insert_raw_data(psr_id=this_psr, **row, skip_if_exists=True)
+                            except Exception as e:
+                                self.logger.error(f"Failed to insert: {this_psr} -> {file} ({e})")
+                                self.logger.error(traceback.format_exc())
 
-            #     if psr_id in db_records:
-            #         if ar_id in db_records[psr_id]:
-            #             continue
-
-            #     self.logger.debug(f"[{i+1}/{len(champss__files)}] Inserting: {psr_id} -> {path}", end="\r")
-
-            #     try:
-            #         tm_hdl.insert_raw_data_from_file(
-            #             psr_id = psr_id, 
-            #             location = path, 
-            #             backend = "champss", 
-            #             format = "archive", 
-            #             skip_if_exists = True, 
-            #             placeholder_if_corrupted = placeholder_if_corrupted
-            #         )
-            #     except Exception as e:
-            #         self.logger.error(f"Failed to insert: {psr_id} -> {path} ({e})")
-            #         self.logger.error(traceback.format_exc())
-            
-            # # CHIME/Pulsar Fold-mode
-            # self.logger.info(f"Inserting raw data from CHIMEPSR_FM (path: {self.path_chimepsr_fm})")
-            # # chimepsr_fm__files = glob.glob(chimepsr_fm__data_path.replace("%PSR%", "*"))
-            # chimepsr_fm__files = self.ls_chimepsr_fm("*")
-            # for i, path in enumerate(chimepsr_fm__files):
-            #     psr_id = path.split("/")[-2]
-            #     ar_id = utils.get_archive_id(path)
-
-            #     if psr_id in db_records:
-            #         if ar_id in db_records[psr_id]:
-            #             continue
-
-            #     self.logger.debug(f"[{i+1}/{len(chimepsr_fm__files)}] Inserting: {psr_id} -> {path}", end="\r")
-
-            #     try:
-            #         tm_hdl.insert_raw_data_from_file(
-            #             psr_id = psr_id, 
-            #             location = path, 
-            #             backend = "chimepsr_fm", 
-            #             format = "archive", 
-            #             skip_if_exists=True, 
-            #             placeholder_if_corrupted = placeholder_if_corrupted
-            #         )
-            #     except Exception as e:
-            #         self.logger.error(f"Failed to insert: {psr_id} -> {path} ({e})")
-            #         self.logger.error(traceback.format_exc())
-
-            # # CHIME/Pulsar Filterbank
-            # self.logger.info(f"Inserting raw data from CHIMEPSR_FIL (path: {self.path_chimepsr_fil})")
-            # # chimepsr_fil__files = glob.glob(chimepsr_fil__data_path.replace("%PSR%", "*"))
-            # chimepsr_fil__files = self.ls_chimepsr_fil("*")
-            # for i, path in enumerate(chimepsr_fil__files):
-            #     psr_id = path.split("/")[-2]
-            #     ar_id = utils.get_archive_id(path)
-
-            #     if psr_id in db_records:
-            #         if ar_id in db_records[psr_id]:
-            #             continue
-                        
-            #     self.logger.debug(f"[{i+1}/{len(chimepsr_fil__files)}] Inserting (skip if exist): {psr_id} -> {path}", end="\r")
-                
-            #     try:
-            #         tm_hdl.insert_raw_data_from_file(
-            #             psr_id = psr_id, 
-            #             location = path, 
-            #             backend = "chimepsr_fil", 
-            #             format = "filterbank", 
-            #             skip_if_exists=True, 
-            #             placeholder_if_corrupted = placeholder_if_corrupted
-            #         )
-            #     except Exception as e:
-            #         self.logger.error(f"Failed to insert: {psr_id} -> {path} ({e})")
-            #         self.logger.error(traceback.format_exc())
-    
     def cleanup_raw_data(self):
         with tmg_master(self.db_path, fast_mode=True, mem_gb=self.fast_mode_mem_gb) as tm_hdl:
             # Get pulsars that are in use in the timing pipeline

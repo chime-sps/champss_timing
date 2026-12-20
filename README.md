@@ -95,7 +95,7 @@ CHAMPSS Timing Pipeline is a pulsar timing and monitoring pipeline developed and
     │   ├── ...
    ```
    
-   Alternatively, please modify the code in champss_timing/cli/masterdb.py (search for the line `this_psr = file.split("/")[-2]`) to match the layout of your data directory.
+   Alternatively, please modify the code in champss_timing/cli/masterdb.py (search for the line `insert_data`) to match the layout of your data directory.
    
 
 ### Adding Pulsars to the Pipeline
