@@ -135,21 +135,27 @@ class CLIMasterDBHandler:
                         else:
                             results = map(read_raw_data_file, tasks)
 
-                        # Commit the readout data to the database at once
-                        self.logger.debug(f"Committing readout data for {len(tasks)} files", layer=1)
+                        # Wait for the files to be read
+                        read_rows = []
                         for i, ((_, file, _, _), row, error) in enumerate(results):
-                            self.logger.debug(f"[pulsar {j+1}/{len(psr_ids)}] [{i+1}/{len(tasks)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
+                            self.logger.debug(f"[pulsar {j+1}/{len(psr_ids)}] [{i+1}/{len(tasks)}] Reading: {this_psr} -> {file}", end="\r", layer=1)
 
                             if error is not None:
                                 self.logger.error(f"Failed to insert: {this_psr} -> {file} ({error[0]})")
                                 self.logger.error(error[1])
                                 continue
 
+                            read_rows.append((file, row))
+
+                        # Commit the metadata to the database at once
+                        self.logger.debug(f"Committing {len(read_rows)} files to database", layer=1)
+                        for file, row in read_rows:
                             try:
-                                tm_hdl.insert_raw_data(psr_id=this_psr, **row, skip_if_exists=True)
+                                tm_hdl.insert_raw_data(psr_id=this_psr, **row, skip_if_exists=True, commit=False)
                             except Exception as e:
                                 self.logger.error(f"Failed to insert: {this_psr} -> {file} ({e})")
                                 self.logger.error(traceback.format_exc())
+                        tm_hdl.conn.commit()
 
     def cleanup_raw_data(self):
         with tmg_master(self.db_path, fast_mode=True, mem_gb=self.fast_mode_mem_gb) as tm_hdl:
