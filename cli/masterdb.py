@@ -112,8 +112,11 @@ class CLIMasterDBHandler:
 
                     # List psr_ids in the data path for this backend
                     psr_ids = self.ls_psr_ids(info['data_path'], psr=psr)
+                    self.logger.debug(f"Found {len(psr_ids)} pulsars", layer=1)
 
                     for j, this_psr in enumerate(psr_ids):
+                        self.logger.debug(f"Processing pulsar {this_psr} ({j+1}/{len(psr_ids)})", layer=1)
+
                         # Get the list of files of this pulsar that are not in the database yet
                         tasks = []
                         for file in glob.glob(info['data_path'].replace("%PSR%", this_psr)):
@@ -126,12 +129,14 @@ class CLIMasterDBHandler:
                             tasks.append((this_psr, file, bknd, placeholder_if_corrupted))
 
                         # Read the metadata from the raw data files
+                        self.logger.debug(f"Reading metadata for {len(tasks)} files", layer=1)
                         if pool is not None:
                             results = pool.imap(read_raw_data_file, tasks)
                         else:
                             results = map(read_raw_data_file, tasks)
 
                         # Commit the readout data to the database at once
+                        self.logger.debug(f"Committing readout data for {len(tasks)} files", layer=1)
                         for i, ((_, file, _, _), row, error) in enumerate(results):
                             self.logger.debug(f"[pulsar {j+1}/{len(psr_ids)}] [{i+1}/{len(tasks)}] Inserting: {this_psr} -> {file}", end="\r", layer=1)
 
